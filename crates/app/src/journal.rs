@@ -1,0 +1,670 @@
+//! Partie en cours et quêtes prises, rendues ou échouées, lues dans les journaux que le jeu écrit sur le disque.
+//!
+//! Lecture seule de fichiers texte : ni le jeu, ni sa mémoire, ni son écran ne sont touchés.
+
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use tmo_core::{Dataset, GameMode, QuestEvent, QuestState, log_time};
+
+use crate::engine::Command;
+use crate::platform;
+use crate::state::{Shared, TrackerStatus, rank};
+
+const PERIOD: Duration = Duration::from_secs(2);
+/// Au lancement, un journal plus vieux ne concerne plus la partie en cours.
+const RECENT: Duration = Duration::from_secs(3600);
+/// Le jeu montre la liste des extractions à l'apparition : on la guette dès le décompte.
+const STARTING_SCAN: Duration = Duration::from_secs(120);
+const STARTED_SCAN: Duration = Duration::from_secs(45);
+
+/// Ce que le jeu écrit en chargeant une carte.
+#[derive(Debug, Clone, PartialEq)]
+enum Loading {
+    /// Dès le début du chargement : `maps/customs_preset.bundle`.
+    Scene(String),
+    /// Une fois la partie trouvée : `bigmap`.
+    Location(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Event {
+    Loading(Loading),
+    /// `None` pour un mode que l'outil ne gère pas (saisonnier).
+    Mode(Option<GameMode>),
+    /// Décompte avant l'apparition.
+    RaidStarting,
+    RaidStarted,
+    /// Retour aux menus, ou recherche annulée.
+    RaidEnded,
+}
+
+fn parse(line: &str) -> Option<Event> {
+    let after = |mark: &str| line.split_once(mark).map(|(_, rest)| rest);
+    if let Some(rest) = after("|scene preset path:") {
+        let end = rest.find(".bundle")? + ".bundle".len();
+        return Some(Event::Loading(Loading::Scene(rest[..end].to_owned())));
+    }
+    if line.contains("|TRACE-NetworkGameCreate profileStatus") {
+        let name = after("Location: ")?.split([',', '\'', '"']).next()?.trim();
+        return (!name.is_empty()).then(|| Event::Loading(Loading::Location(name.to_owned())));
+    }
+    if let Some(rest) = after("|Session mode: ") {
+        let mode = rest.split([' ', '|']).next()?.trim().to_lowercase();
+        return Some(Event::Mode(match mode.as_str() {
+            "pve" => Some(GameMode::Pve),
+            "regular" | "pvp" => Some(GameMode::Regular),
+            _ => None,
+        }));
+    }
+    if line.contains("|application|GameStarting") {
+        return Some(Event::RaidStarting);
+    }
+    if line.contains("|application|GameStarted") {
+        return Some(Event::RaidStarted);
+    }
+    let ended = [
+        "|SelectProfile ProfileId:",
+        "|SelectedProfile ProfileId:",
+        "|PrepareSelectedProfileLocally ProfileId:",
+        "|Network game matching aborted",
+        "|Network game matching cancelled",
+    ];
+    let ended = ended.iter().any(|mark| line.contains(mark));
+    ended.then_some(Event::RaidEnded)
+}
+
+/// Notifications du jeu : une ligne de titre, puis du JSON sur plusieurs lignes.
+#[derive(Default)]
+struct Notifications {
+    json: Option<String>,
+    /// Date de la ligne de titre ; 0 si elle est illisible.
+    at: u64,
+}
+
+impl Notifications {
+    /// Ce qui arrive à une quête, si cette ligne termine un tel message.
+    fn quest(&mut self, line: &str) -> Option<QuestEvent> {
+        if line.contains("Got notification | ") {
+            let chat = line.contains("| ChatMessageReceived");
+            self.json = chat.then(String::new);
+            self.at = log_time(line).unwrap_or(0);
+            return None;
+        }
+        let json = self.json.as_mut()?;
+        json.push_str(line);
+        json.push('\n');
+        // L'accolade finale est la seule en début de ligne.
+        if !line.starts_with('}') {
+            return None;
+        }
+        let json = self.json.take()?;
+        let value: serde_json::Value = serde_json::from_str(&json).ok()?;
+        let message = &value["message"];
+        let state = match message["type"].as_u64()? {
+            10 => QuestState::Taken,
+            11 => QuestState::Failed,
+            12 => QuestState::Done,
+            _ => return None,
+        };
+        let template = message["templateId"].as_str()?;
+        Some(QuestEvent {
+            id: template.split(' ').next()?.to_owned(),
+            state,
+            at: self.at,
+        })
+    }
+}
+
+/// Nom de la carte, si on sait la dessiner.
+fn find(data: &Dataset, loading: &Loading) -> Option<String> {
+    let map = data.game.maps.iter().find(|m| match loading {
+        Loading::Scene(path) => m.scene_path.as_ref() == Some(path),
+        Loading::Location(name) => m.name_id.as_ref() == Some(name),
+    })?;
+    data.config(&map.normalized_name)?;
+    Some(map.normalized_name.clone())
+}
+
+/// Dossier des journaux, d'après le dossier du jeu.
+fn logs_dir(game: &Path) -> Option<PathBuf> {
+    let candidates = [
+        game.join("Logs"),
+        game.join("build").join("Logs"),
+        game.to_owned(),
+    ];
+    // Le dernier cas : l'utilisateur a donné directement le dossier `Logs`.
+    let is_logs = |p: &PathBuf| p.is_dir() && p.file_name().is_some_and(|n| n == "Logs");
+    candidates.into_iter().find(is_logs)
+}
+
+fn find_logs(chosen: &str) -> Option<PathBuf> {
+    let chosen = chosen.trim().trim_matches('"');
+    if !chosen.is_empty() {
+        return logs_dir(Path::new(chosen));
+    }
+    platform::game_dirs().iter().find_map(|dir| logs_dir(dir))
+}
+
+/// Dossier de la dernière session du jeu.
+fn latest(logs: &Path) -> Option<PathBuf> {
+    let date = |path: &PathBuf| {
+        let meta = fs::metadata(path).ok()?;
+        meta.created().or_else(|_| meta.modified()).ok()
+    };
+    let entries = fs::read_dir(logs).ok()?.flatten().map(|e| e.path());
+    entries.filter(|p| p.is_dir()).max_by_key(date)
+}
+
+/// Un journal trop gros continue dans un autre fichier : `…_000.log`, puis `…_001.log`.
+fn log_files(session: &Path, kind: &str) -> Vec<PathBuf> {
+    let entries = fs::read_dir(session).into_iter().flatten().flatten();
+    let entries = entries.map(|e| e.path());
+    let wanted = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // `push-notifications` et `notifications` selon les versions, mais pas les doublons.
+        name.contains(kind) && name.ends_with(".log")
+    };
+    let mut files: Vec<_> = entries.filter(wanted).collect();
+    files.sort();
+    files
+}
+
+fn log_file(session: &Path, kind: &str) -> Option<PathBuf> {
+    log_files(session, kind).pop()
+}
+
+/// Lit un fichier ligne par ligne : certains font des centaines de mégaoctets.
+fn each_line(path: &Path, mut read: impl FnMut(&str)) {
+    let Ok(file) = File::open(path) else { return };
+    let mut file = BufReader::new(file);
+    let mut line = Vec::new();
+    while file.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        read(String::from_utf8_lossy(&line).trim_end());
+        line.clear();
+    }
+}
+
+/// Mode de jeu à cette date, d'après la date de chaque changement.
+fn mode_at(modes: &[(u64, Option<GameMode>)], at: u64) -> Option<GameMode> {
+    modes.iter().rev().find(|(since, _)| *since <= at)?.1
+}
+
+/// Quêtes de toutes les sessions encore sur le disque, par mode de jeu. `since` évite de rouvrir
+/// les journaux déjà lus.
+fn history(logs: &Path, since: u64) -> [Vec<QuestEvent>; 2] {
+    let mut found = [Vec::new(), Vec::new()];
+    let after = SystemTime::UNIX_EPOCH + Duration::from_millis(since);
+    let changed = |path: &PathBuf| {
+        let modified = fs::metadata(path).and_then(|m| m.modified());
+        modified.map_or(true, |date| date >= after)
+    };
+    let entries = fs::read_dir(logs).into_iter().flatten().flatten();
+    for session in entries.map(|e| e.path()).filter(|p| p.is_dir()) {
+        let mut events = Vec::new();
+        for path in log_files(&session, "notifications")
+            .iter()
+            .filter(|p| changed(p))
+        {
+            let mut messages = Notifications::default();
+            each_line(path, |line| events.extend(messages.quest(line)));
+        }
+        // Sans date, impossible de savoir si l'événement a déjà été pris.
+        events.retain(|e| e.at > since);
+        if events.is_empty() {
+            continue;
+        }
+        // Le mode est dans l'autre journal, avec la date de chaque changement.
+        let mut modes = Vec::new();
+        for path in log_files(&session, "application") {
+            each_line(&path, |line| {
+                if let Some(Event::Mode(mode)) = parse(line) {
+                    modes.push((log_time(line).unwrap_or(0), mode));
+                }
+            });
+        }
+        for event in events {
+            if let Some(mode) = mode_at(&modes, event.at) {
+                found[rank(mode)].push(event);
+            }
+        }
+    }
+    for events in &mut found {
+        events.sort_by_key(|e| e.at);
+    }
+    found
+}
+
+#[derive(Default)]
+struct Tail {
+    path: PathBuf,
+    position: u64,
+    /// Fin de fichier sans retour à la ligne : le jeu est en train d'écrire.
+    partial: Vec<u8>,
+}
+
+impl Tail {
+    /// Suit ce fichier ; `skip` ignore ce qu'il contient déjà.
+    fn follow(&mut self, path: PathBuf, skip: bool) {
+        if path != self.path {
+            let position = if skip {
+                fs::metadata(&path).map_or(0, |m| m.len())
+            } else {
+                0
+            };
+            *self = Self {
+                path,
+                position,
+                partial: Vec::new(),
+            };
+        }
+    }
+
+    /// Lignes complètes ajoutées depuis la lecture précédente.
+    fn lines(&mut self) -> std::io::Result<Vec<String>> {
+        let mut file = File::open(&self.path)?;
+        if file.metadata()?.len() < self.position {
+            self.position = 0;
+            self.partial.clear();
+        }
+        file.seek(SeekFrom::Start(self.position))?;
+        self.position += file.read_to_end(&mut self.partial)? as u64;
+        let Some(end) = self.partial.iter().rposition(|b| *b == b'\n') else {
+            return Ok(Vec::new());
+        };
+        let rest = self.partial.split_off(end + 1);
+        let complete = std::mem::replace(&mut self.partial, rest);
+        let text = String::from_utf8_lossy(&complete);
+        Ok(text.lines().map(str::to_owned).collect())
+    }
+}
+
+/// Une session du jeu, du lancement à la fermeture.
+#[derive(Default)]
+struct Session {
+    dir: PathBuf,
+    application: Tail,
+    notifications: Tail,
+    messages: Notifications,
+    /// Changements de mode de jeu, avec leur date.
+    modes: Vec<(u64, Option<GameMode>)>,
+    announced: Option<Loading>,
+    last_map: Option<String>,
+    events: Vec<(GameMode, QuestEvent)>,
+    /// La partie annoncée est déjà finie : la carte n'a plus à s'ouvrir.
+    over: bool,
+}
+
+pub fn run(shared: &Shared, repaint: impl Fn()) {
+    let mut session = Session::default();
+    // Dossier dont les anciennes sessions ont été relues, ou le sont en ce moment.
+    let mut scanned = None;
+    // À recopier sur TarkovTracker dès que son mode sera choisi.
+    let mut unsent = Vec::new();
+    let mut first = true;
+    loop {
+        let game_dir = shared.lock().settings.game_dir.clone();
+        let logs = find_logs(&game_dir);
+        let found = Some(logs.is_some());
+        let mut changed = {
+            let mut state = shared.lock();
+            std::mem::replace(&mut state.journal, found) != found
+        };
+        if let Some(logs) = &logs
+            && (scanned.as_ref() != Some(logs) || std::mem::take(&mut shared.lock().reread))
+        {
+            scanned = Some(logs.clone());
+            read_history(shared, logs.clone());
+        }
+        if let Some(dir) = logs.as_deref().and_then(latest) {
+            changed |= session.read(shared, dir, first);
+        }
+        first = false;
+        changed |= session.resync(shared);
+        changed |= session.show_map(shared);
+        for (mode, event) in std::mem::take(&mut session.events) {
+            shared.lock().history[rank(mode)].push(event);
+        }
+        changed |= take_history(shared, &mut unsent);
+        send_quests(shared, &mut unsent);
+        if changed {
+            repaint();
+        }
+        std::thread::sleep(PERIOD);
+    }
+}
+
+/// Relit les anciennes sessions, sur un fil à part. Ce qui arrive entre-temps attend sa fin : les
+/// dates doivent être prises dans l'ordre.
+fn read_history(shared: &Shared, logs: PathBuf) {
+    let (since, run) = {
+        let mut state = shared.lock();
+        state.history_read = false;
+        state.history_run += 1;
+        let seen = [GameMode::Regular, GameMode::Pve].map(|mode| {
+            if state.importing[rank(mode)] {
+                0
+            } else {
+                state.profiles.get(mode).seen
+            }
+        });
+        (seen[0].min(seen[1]), state.history_run)
+    };
+    let shared = shared.clone();
+    std::thread::spawn(move || {
+        let found = history(&logs, since);
+        let mut state = shared.lock();
+        if state.history_run != run {
+            return;
+        }
+        for (all, found) in state.history.iter_mut().zip(found) {
+            all.extend(found);
+            all.sort_by_key(|e| e.at);
+            // La session en cours est lue des deux côtés.
+            all.dedup();
+        }
+        state.history_read = true;
+    });
+}
+
+type Unsent = Vec<(GameMode, (String, Option<QuestState>))>;
+
+/// Reporte dans les profils ce que les journaux ont donné.
+fn take_history(shared: &Shared, unsent: &mut Unsent) -> bool {
+    let mut state = shared.lock();
+    let Some(data) = state.data.clone().filter(|_| state.history_read) else {
+        return false;
+    };
+    // Les missions quotidiennes ne sont pas au catalogue.
+    let known = |e: &QuestEvent| data.game.quests.iter().any(|q| q.id == e.id);
+    let mut any = false;
+    for mode in [GameMode::Regular, GameMode::Pve] {
+        if state.importing[rank(mode)] || state.history[rank(mode)].is_empty() {
+            continue;
+        }
+        let mut events = std::mem::take(&mut state.history[rank(mode)]);
+        events.sort_by_key(|e| e.at);
+        events.retain(known);
+        if !state.settings.auto_quests {
+            // Pas voulus : ils ne doivent pas non plus revenir plus tard.
+            let last = events.last().map_or(0, |e| e.at);
+            if last > state.profiles.get(mode).seen {
+                state.profiles.edit(mode).seen = last;
+            }
+            continue;
+        }
+        let changed = state.apply_events(mode, &events);
+        any |= !changed.is_empty();
+        let closed = changed.into_iter().filter(|e| e.state != QuestState::Taken);
+        unsent.extend(closed.map(|e| (mode, (e.id, Some(e.state)))));
+    }
+    any
+}
+
+/// Ceux de l'autre mode attendent que l'utilisateur y passe.
+fn send_quests(shared: &Shared, unsent: &mut Unsent) {
+    let mode = {
+        let state = shared.lock();
+        let ready =
+            matches!(state.tracker, TrackerStatus::Connected { can_write, .. } if can_write);
+        if unsent.is_empty() || !ready {
+            return;
+        }
+        state.settings.mode
+    };
+    let (ready, wait) = std::mem::take(unsent)
+        .into_iter()
+        .partition::<Vec<_>, _>(|(m, _)| *m == mode);
+    *unsent = wait;
+    if !ready.is_empty() {
+        shared.send(Command::Send {
+            mode,
+            objectives: Vec::new(),
+            quests: ready.into_iter().map(|(_, quest)| quest).collect(),
+        });
+    }
+}
+
+impl Session {
+    fn read(&mut self, shared: &Shared, dir: PathBuf, first: bool) -> bool {
+        let new = dir != self.dir;
+        if new {
+            *self = Self {
+                dir,
+                ..Self::default()
+            };
+            let mut state = shared.lock();
+            state.end_raid();
+            state.start = None;
+        }
+        let mut changed = new;
+        // Au lancement, une session finie depuis longtemps ne nous apprend rien.
+        let application = log_file(&self.dir, "application");
+        let skip = first && !application.as_deref().is_some_and(is_recent);
+        if let Some(path) = application {
+            self.application.follow(path, skip);
+            for line in self.application.lines().unwrap_or_default() {
+                let Some(event) = parse(&line) else { continue };
+                changed = true;
+                if let Event::Mode(mode) = &event {
+                    self.modes.push((log_time(&line).unwrap_or(0), *mode));
+                }
+                self.apply(shared, event);
+            }
+        }
+        if let Some(path) = log_file(&self.dir, "notifications") {
+            self.notifications.follow(path, skip);
+            for line in self.notifications.lines().unwrap_or_default() {
+                if line.contains("Got notification | UserMatchOver") {
+                    self.over = true;
+                    shared.lock().leave_raid();
+                }
+                let Some(event) = self.messages.quest(&line) else {
+                    continue;
+                };
+                // Un changement de mode a pu être lu avant une quête qui le précède.
+                if let Some(mode) = mode_at(&self.modes, event.at) {
+                    self.events.push((mode, event));
+                }
+            }
+        }
+        changed
+    }
+
+    fn apply(&mut self, shared: &Shared, event: Event) {
+        let mut state = shared.lock();
+        match event {
+            Event::Loading(loading) => {
+                // Un nouveau chargement, même de la même carte, doit la réafficher.
+                if matches!(loading, Loading::Scene(_)) {
+                    self.last_map = None;
+                    state.new_raid();
+                }
+                self.announced = Some(loading);
+                self.over = false;
+            }
+            Event::Mode(mode) => {
+                state.game_mode = mode;
+            }
+            Event::RaidStarting => {
+                state.new_raid();
+                state.countdown = true;
+                state.scan_exits(STARTING_SCAN);
+            }
+            Event::RaidStarted => {
+                state.start_raid();
+                if state.exits.is_none() {
+                    state.scan_exits(STARTED_SCAN);
+                }
+            }
+            Event::RaidEnded => {
+                self.over = true;
+                state.leave_raid();
+            }
+        }
+    }
+
+    /// Revient à la carte de la partie si l'utilisateur en a ouvert une autre.
+    fn resync(&mut self, shared: &Shared) -> bool {
+        let mut state = shared.lock();
+        if !std::mem::take(&mut state.resync) {
+            return false;
+        }
+        if let Some(map) = state.raid_map.clone() {
+            state.settings.map = map;
+        }
+        true
+    }
+
+    fn show_map(&mut self, shared: &Shared) -> bool {
+        let mut state = shared.lock();
+        // Gardé tant que les données ne sont pas chargées.
+        let (Some(data), Some(loading)) = (&state.data, &self.announced) else {
+            return false;
+        };
+        let map = find(data, loading);
+        self.announced = None;
+        state.raid_map.clone_from(&map);
+        // Le jeu annonce la carte deux fois : ne pas défaire un choix fait entre-temps.
+        if map.is_none() || map == self.last_map {
+            return false;
+        }
+        if state.settings.open_on_raid && !self.over {
+            state.open_map(None);
+        }
+        state.settings.map = map.clone().unwrap_or_default();
+        self.last_map = map;
+        true
+    }
+}
+
+fn is_recent(path: &Path) -> bool {
+    let modified = fs::metadata(path).and_then(|m| m.modified());
+    let age = modified.map(|date| SystemTime::now().duration_since(date).unwrap_or_default());
+    age.is_ok_and(|age| age < RECENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    const SCENE: &str = "2025-01-01 12:00:00.123 +01:00|0.16.0.0.1|Info|application|scene preset path:maps/customs_preset.bundle rcid:customs.scenespreset.asset\n";
+    const LOCATION: &str = "2025-01-01 12:01:00.123 +01:00|0.16.0.0.1|Debug|application|TRACE-NetworkGameCreate profileStatus: 'Profileid: x, Status: Busy, RaidMode: Online, Ip: 1.2.3.4, Port: 17000, Location: bigmap, Sid: s, GameMode: deathmatch, shortId: ABC123'\n";
+
+    #[test]
+    fn events() {
+        let scene = Loading::Scene("maps/customs_preset.bundle".into());
+        assert_eq!(parse(SCENE), Some(Event::Loading(scene)));
+        let location = Loading::Location("bigmap".into());
+        assert_eq!(parse(LOCATION), Some(Event::Loading(location)));
+        let line = |text: &str| parse(&format!("2025-01-01 12:00:00.1 +01:00|0.16|Info|{text}"));
+        let pve = Some(Event::Mode(Some(GameMode::Pve)));
+        assert_eq!(line("application|Session mode: Pve"), pve);
+        assert_eq!(
+            line("application|Session mode: PvpSeason"),
+            Some(Event::Mode(None))
+        );
+        assert_eq!(line("application|GameStarted:"), Some(Event::RaidStarted));
+        assert_eq!(line("application|GameStarting"), Some(Event::RaidStarting));
+        let select = "application|SelectProfile ProfileId:a AccountId:1";
+        assert_eq!(line(select), Some(Event::RaidEnded));
+    }
+
+    #[test]
+    fn quest_messages() {
+        let message = |kind: u32| {
+            format!(
+                "2025-01-01 12:00:00.500|Info|push-notifications|Got notification | ChatMessageReceived\n{{\n  \"type\": \"new_message\",\n  \"message\": {{\n    \"type\": {kind},\n    \"templateId\": \"5936d90786f7742b1420ba5b successMessageText 0\"\n  }}\n}}\n"
+            )
+        };
+        let mut reader = Notifications::default();
+        let text = format!(
+            "{}2025|Got notification | UserMatchOver\n{{\n}}\n{}",
+            message(10),
+            message(12)
+        );
+        let found: Vec<_> = text.lines().filter_map(|l| reader.quest(l)).collect();
+        let states: Vec<_> = found.iter().map(|e| e.state).collect();
+        assert_eq!(states, [QuestState::Taken, QuestState::Done]);
+        assert_eq!(found[0].id, "5936d90786f7742b1420ba5b");
+        assert_eq!(Some(found[0].at), log_time("2025-01-01 12:00:00.500|"));
+    }
+
+    #[test]
+    fn old_sessions_with_their_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = |name: &str, application: &str, notifications: &str| {
+            let dir = dir.path().join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("a application_000.log"), application).unwrap();
+            fs::write(dir.join("a push-notifications_000.log"), notifications).unwrap();
+        };
+        let mode = |time: &str, mode: &str| {
+            format!("2025-01-01 {time}.000|0.16|Info|application|Session mode: {mode}\n")
+        };
+        let quest = |time: &str, kind: u32, id: &str| {
+            format!(
+                "2025-01-01 {time}.000|0.16|Info|push-notifications|Got notification | \
+                 ChatMessageReceived\n{{\n  \"message\": {{\n    \"type\": {kind},\n    \
+                 \"templateId\": \"{id} description\"\n  }}\n}}\n"
+            )
+        };
+        let changing = format!(
+            "{}{}{}",
+            mode("10:00:00", "Pve"),
+            mode("11:00:00", "Regular"),
+            mode("12:00:00", "PvpSeason")
+        );
+        let quests = format!(
+            "{}{}{}",
+            quest("10:30:00", 10, "a"),
+            quest("11:30:00", 12, "b"),
+            quest("12:30:00", 12, "saison")
+        );
+        session("log_2", &changing, &quests);
+        session(
+            "log_1",
+            &mode("08:00:00", "Pve"),
+            &quest("09:00:00", 11, "c"),
+        );
+        let ids = |events: &[QuestEvent]| -> Vec<String> {
+            events.iter().map(|e| e.id.clone()).collect()
+        };
+        let [pvp, pve] = history(dir.path(), 0);
+        assert_eq!(
+            (ids(&pvp), ids(&pve)),
+            (vec!["b".into()], vec!["c".into(), "a".into()])
+        );
+        assert_eq!(pve[0].state, QuestState::Failed);
+        let [pvp, pve] = history(dir.path(), log_time("2025-01-01 10:30:00.000|").unwrap());
+        assert_eq!((pvp.len(), pve.len()), (1, 0));
+    }
+
+    #[test]
+    fn follows_the_latest_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("Logs").join("log_2025.01.01_9-00-00_0.16");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("x errors.log"), SCENE).unwrap();
+        let path = session.join("x application_000.log");
+        let mut file = File::create(&path).unwrap();
+        let logs = find_logs(dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(latest(&logs), Some(session.clone()));
+        assert_eq!(log_file(&session, "application"), Some(path.clone()));
+        assert_eq!(find_logs(logs.to_str().unwrap()), Some(logs));
+
+        let mut tail = Tail::default();
+        tail.follow(path, false);
+        // Une ligne coupée en deux n'est lue qu'une fois complète.
+        let (start, end) = LOCATION.split_at(LOCATION.len() - 60);
+        write!(file, "{SCENE}{start}").unwrap();
+        assert_eq!(tail.lines().unwrap(), [SCENE.trim_end()]);
+        write!(file, "{end}").unwrap();
+        assert_eq!(tail.lines().unwrap(), [LOCATION.trim_end()]);
+        assert!(tail.lines().unwrap().is_empty());
+    }
+}

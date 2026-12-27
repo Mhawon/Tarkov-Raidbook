@@ -1,0 +1,11 @@
+# Compilation : tout se refait avec scripts/build.sh
+/target/
+/dist/
+
+# Captures du jeu, pour les essais (15 Mo pièce)
+/captures/
+
+# Système
+Thumbs.db
+Desktop.ini
+.DS_Store

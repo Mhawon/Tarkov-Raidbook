@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/vision", "crates/app"]
+
+[workspace.package]
+version = "0.41.0"
+edition = "2024"
+license = "MIT"
+# Dépôt GitHub public dont les releases servent aux mises à jour (`update.rs`), sous la forme
+# "https://github.com/<compte>/<dépôt>". Vide : aucune recherche.
+repository = "https://github.com/Mhawon/Tarkov-Raidbook"
+
+[profile.release]
+lto = "off"
+strip = true
+
+# Le rendu des cartes SVG est trop lent sans optimisation.
+[profile.dev.package."*"]
+opt-level = 2

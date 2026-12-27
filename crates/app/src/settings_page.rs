@@ -1,0 +1,729 @@
+//! Page des réglages : des onglets, puis une ligne par réglage, la commande à droite.
+
+use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Stroke, Vec2, ViewportCommand};
+use tmo_core::{GameMode, Lang, Release};
+
+use crate::engine::Command;
+use crate::hotkey::Action;
+use crate::notices::SLOW;
+use crate::overlay::{map_id, wake};
+use crate::quest_card::Mark;
+use crate::settings::{DEFAULT_POSITION, DEFAULT_SIZE, Settings};
+use crate::state::{ExitScan, Page, TrackerStatus, Trial, rank};
+use crate::text::{mode_name, tr};
+use crate::theme::{self, BONE, BRIGHT, EDGE, GOLD, GREEN, MUTED};
+use crate::update::{Ask, Update, VERSION, repo};
+use crate::widgets::{choice, key, paint_check, primary, slider};
+use crate::window::App;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Game,
+    Map,
+    Follow,
+    Keys,
+    Tracker,
+    Application,
+}
+
+/// Ce que la page montre sans le modifier.
+struct Facts {
+    tracker: TrackerStatus,
+    journal: Option<bool>,
+    trial: Trial,
+    game_mode: Option<GameMode>,
+    data_error: Option<String>,
+    stale: bool,
+}
+
+impl App {
+    pub(crate) fn settings(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let (mut settings, facts) = {
+            let state = self.shared.lock();
+            let facts = Facts {
+                tracker: state.tracker.clone(),
+                journal: state.journal,
+                trial: state.trial,
+                game_mode: state.game_mode,
+                data_error: state.data_error.clone(),
+                stale: state.data.as_ref().is_some_and(|d| d.stale),
+            };
+            (state.settings.clone(), facts)
+        };
+        if self.draft_mode != settings.mode {
+            self.draft_mode = settings.mode;
+            self.draft = settings.token().to_owned();
+        }
+        let before = settings.clone();
+        let lang = settings.lang;
+        ui.heading(tr(lang, "Réglages", "Settings"));
+        ui.add_space(10.0);
+        let tabs = [
+            (Tab::Game, tr(lang, "Jeu", "Game")),
+            (Tab::Map, tr(lang, "Carte", "Map")),
+            (
+                Tab::Follow,
+                tr(lang, "Suivi automatique", "Automatic tracking"),
+            ),
+            (Tab::Keys, tr(lang, "Commandes", "Controls")),
+            (Tab::Tracker, "TarkovTracker"),
+            (Tab::Application, "Application"),
+        ];
+        let old = self.tab;
+        choice(ui, &mut self.tab, &tabs);
+        if self.tab != old {
+            self.listening = None;
+        }
+        ui.add_space(12.0);
+        match self.tab {
+            Tab::Game => game(ui, &mut settings, &facts),
+            Tab::Map => map(ui, &mut settings),
+            Tab::Follow => self.follow(ui, &mut settings, &facts),
+            Tab::Keys => self.keys(ui, &settings),
+            Tab::Tracker => self.tracker(ui, &mut settings, &facts.tracker),
+            Tab::Application => self.application(ui, &mut settings),
+        }
+        if settings != before {
+            self.apply(&ctx, settings, &before);
+        }
+    }
+
+    /// Reporte seulement ce que cette page modifie : la carte a pu changer le reste.
+    fn apply(&self, ctx: &egui::Context, settings: Settings, before: &Settings) {
+        let reload = settings.mode != before.mode
+            || settings.lang != before.lang
+            || settings.token() != before.token();
+        {
+            let mut state = self.shared.lock();
+            if !settings.read_exits {
+                state.exits = None;
+                state.exit_scan = ExitScan::Off;
+            }
+            // Ce mode n'a pas encore de profil : le setup s'ouvre.
+            if settings.mode != before.mode && state.importing[rank(settings.mode)] {
+                state.page = Page::Quests;
+            }
+            let current = &mut state.settings;
+            current.mode = settings.mode;
+            current.lang = settings.lang;
+            current.token_pvp = settings.token_pvp;
+            current.token_pve = settings.token_pve;
+            current.open_on_raid = settings.open_on_raid;
+            current.close_after_raid = settings.close_after_raid;
+            current.game_dir = settings.game_dir;
+            current.track = settings.track;
+            current.auto_visit = settings.auto_visit;
+            current.raid_report = settings.raid_report;
+            current.follow = settings.follow;
+            current.clean_shots = settings.clean_shots;
+            current.read_exits = settings.read_exits;
+            current.read_steps = settings.read_steps;
+            current.auto_quests = settings.auto_quests;
+            current.check_updates = settings.check_updates;
+            current.opacity = settings.opacity;
+            current.locked_opacity = settings.locked_opacity;
+            current.click_through = settings.click_through;
+        }
+        if reload {
+            self.shared.send(Command::Configure);
+        }
+        wake(ctx);
+    }
+
+    fn follow(&mut self, ui: &mut egui::Ui, settings: &mut Settings, facts: &Facts) {
+        let lang = settings.lang;
+        toggle(
+            ui,
+            &mut settings.auto_quests,
+            tr(lang, "Quêtes", "Quests"),
+            tr(
+                lang,
+                "Reporter les quêtes prises, rendues ou échouées dans le jeu, d'après ses journaux.",
+                "Follow quests taken, completed or failed in the game, from its logs.",
+            ),
+        );
+        toggle(
+            ui,
+            &mut settings.raid_report,
+            tr(lang, "Rapport de fin de partie", "End of raid report"),
+            tr(
+                lang,
+                "Afficher dans le tableau de bord ce qui a été fait, pour le valider ou non.",
+                "Show in the dashboard what was done, to complete it or not.",
+            ),
+        );
+        toggle(
+            ui,
+            &mut settings.read_exits,
+            tr(lang, "Extractions de la partie", "Raid extracts"),
+            tr(
+                lang,
+                "Lire à l'écran la liste affichée en haut à droite en début de partie, et ne garder \
+                 que celles-là sur la carte.",
+                "Read on screen the list shown at the top right when the raid starts, and only keep \
+                 those on the map.",
+            ),
+        );
+        toggle(
+            ui,
+            &mut settings.read_steps,
+            tr(lang, "Étapes terminées en jeu", "Steps done in the game"),
+            tr(
+                lang,
+                "Lire à l'écran, en bas à droite, les notifications « Objectif terminé », et \
+                 valider l'étape. En cas de doute entre plusieurs étapes, la carte pose la question.",
+                "Read the \"Objective completed\" notifications on screen, at the bottom right, and \
+                 complete the step. If several steps fit, the map asks which one.",
+            ),
+        );
+        self.trial(ui, lang, facts.trial);
+        toggle(
+            ui,
+            &mut settings.track,
+            tr(lang, "Position du joueur", "Player position"),
+            tr(
+                lang,
+                "Lue dans le nom de chaque capture d'écran faite par le jeu.",
+                "Read from the name of each screenshot taken by the game.",
+            ),
+        );
+        if !settings.track {
+            return;
+        }
+        toggle(
+            ui,
+            &mut settings.auto_visit,
+            tr(lang, "Lieux à visiter", "Places to visit"),
+            tr(
+                lang,
+                "Valider l'objectif quand une capture est prise dans la zone. S'il faut aussi \
+                 s'extraire, il reste en attente jusqu'à « Partie réussie ».",
+                "Complete the objective when a screenshot is taken inside its zone. If extracting \
+                 is also required, it waits for \"Raid survived\".",
+            ),
+        );
+        toggle(
+            ui,
+            &mut settings.follow,
+            tr(
+                lang,
+                "Centrer la carte sur le joueur",
+                "Center the map on the player",
+            ),
+            tr(lang, "À chaque nouvelle position.", "On each new position."),
+        );
+        toggle(
+            ui,
+            &mut settings.clean_shots,
+            tr(lang, "Nettoyer les captures", "Clean up screenshots"),
+            tr(
+                lang,
+                "Placer chaque capture dans la corbeille une fois lue.",
+                "Move each screenshot to the recycle bin once read.",
+            ),
+        );
+    }
+
+    /// Cette lecture tourne pendant la partie : de quoi savoir si le PC suit.
+    fn trial(&self, ui: &mut egui::Ui, lang: Lang, trial: Trial) {
+        let title = tr(
+            lang,
+            "Essai de lecture sur ce PC",
+            "Reading test on this PC",
+        );
+        let time = |time: std::time::Duration| format!("{} ms", time.as_millis().max(1));
+        let (text, color) = match trial {
+            Trial::Off => {
+                let text = tr(
+                    lang,
+                    "Mesurer le temps d'une lecture. À faire jeu lancé, pour un résultat fidèle.",
+                    "Measure how long a reading takes. Best done with the game running.",
+                );
+                (text.to_owned(), MUTED)
+            }
+            Trial::Running => (tr(lang, "Essai en cours…", "Testing…").to_owned(), MUTED),
+            Trial::Done(t) if t <= SLOW => {
+                let text = tr(
+                    lang,
+                    "par lecture : ce PC convient.",
+                    "per reading: this PC is fine.",
+                );
+                (format!("{} {text}", time(t)), GREEN)
+            }
+            Trial::Done(t) => {
+                let text = tr(
+                    lang,
+                    "par lecture : des ralentissements sont possibles en jeu.",
+                    "per reading: the game may slow down.",
+                );
+                (format!("{} {text}", time(t)), GOLD)
+            }
+            Trial::Failed => (
+                tr(
+                    lang,
+                    "Lecture impossible sur ce PC.",
+                    "Reading does not work on this PC.",
+                )
+                .to_owned(),
+                GOLD,
+            ),
+        };
+        row(ui, title, &text, color, |ui| {
+            let button = egui::Button::new(tr(lang, "Tester", "Test"));
+            if ui.add_enabled(trial != Trial::Running, button).clicked() {
+                self.shared.lock().trial = Trial::Running;
+            }
+        });
+    }
+
+    /// Version de l'outil et mise à jour.
+    fn application(&self, ui: &mut egui::Ui, settings: &mut Settings) {
+        let lang = settings.lang;
+        let (update, raid) = {
+            let state = self.shared.lock();
+            (state.update.clone(), state.raid.is_some())
+        };
+        let title = format!("Version {VERSION}");
+        let new = |release: &Release| {
+            let text = tr(lang, "Version disponible :", "Version available:");
+            format!("{text} {}", release.version)
+        };
+        let (text, color) = match &update {
+            _ if repo().is_none() => (
+                tr(
+                    lang,
+                    "Mises à jour pas encore ouvertes pour cette version.",
+                    "Updates are not open yet for this version.",
+                )
+                .to_owned(),
+                MUTED,
+            ),
+            Update::Unknown => (String::new(), MUTED),
+            Update::Checking => (tr(lang, "Recherche…", "Searching…").to_owned(), MUTED),
+            Update::Current => (tr(lang, "À jour.", "Up to date.").to_owned(), GREEN),
+            Update::Available(release) => (new(release), GOLD),
+            Update::Downloading(share) => {
+                let text = tr(lang, "Téléchargement :", "Downloading:");
+                (format!("{text} {:.0} %", share * 100.0), GOLD)
+            }
+            Update::Failed(error, _) => (error.clone(), theme::RED),
+        };
+        let ask = |ask| self.shared.lock().update_ask = Some(ask);
+        row(ui, &title, &text, color, |ui| match &update {
+            _ if repo().is_none() => {}
+            Update::Available(release) | Update::Failed(_, Some(release)) => {
+                let label = primary(tr(lang, "Installer et relancer", "Install and restart"));
+                let hint = tr(lang, "Indisponible pendant une partie", "Not during a raid");
+                let button = ui.add_enabled(!raid, label).on_disabled_hover_text(hint);
+                if button.clicked() {
+                    ask(Ask::Install);
+                }
+                let page = tr(lang, "Voir la page", "View the page");
+                ui.hyperlink_to(page, &release.page);
+            }
+            Update::Downloading(share) => {
+                const PARTS: usize = 20;
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(200.0, 12.0), Sense::hover());
+                let full = (share * PARTS as f32) as usize;
+                let mark = |i| if i < full { Mark::Done } else { Mark::Todo };
+                let parts: Vec<_> = (0..PARTS).map(mark).collect();
+                theme::segments(ui.painter(), bar, &parts);
+            }
+            _ => {
+                let button = egui::Button::new(tr(lang, "Vérifier", "Check"));
+                let idle = !matches!(update, Update::Checking);
+                if ui.add_enabled(idle, button).clicked() {
+                    ask(Ask::Check);
+                }
+            }
+        });
+        toggle(
+            ui,
+            &mut settings.check_updates,
+            tr(lang, "Chercher les mises à jour", "Look for updates"),
+            tr(
+                lang,
+                "Au lancement, puis toutes les 6 heures. Rien n'est installé sans un clic.",
+                "At startup, then every 6 hours. Nothing is installed without a click.",
+            ),
+        );
+        if let Update::Available(release) | Update::Failed(_, Some(release)) = &update
+            && !release.notes.is_empty()
+        {
+            ui.add_space(18.0);
+            let text = format!(
+                "{} {}",
+                tr(lang, "Nouveautés", "What's new"),
+                release.version
+            );
+            ui.label(theme::title(text, 17.0));
+            ui.add_space(6.0);
+            let notes = RichText::new(&release.notes).color(BONE);
+            ui.add(egui::Label::new(notes).wrap());
+        }
+    }
+
+    fn keys(&mut self, ui: &mut egui::Ui, settings: &Settings) {
+        let lang = settings.lang;
+        let press = tr(lang, "Appuyer sur une touche…", "Press a key…");
+        for (action, title, about, name) in [
+            (
+                Action::Toggle,
+                tr(lang, "Afficher ou masquer la carte", "Show or hide the map"),
+                tr(
+                    lang,
+                    "Fonctionne aussi en partie.",
+                    "Also works during a raid.",
+                ),
+                &settings.hotkey_toggle,
+            ),
+            (
+                Action::Lock,
+                tr(lang, "Verrouiller ou déverrouiller", "Lock or unlock"),
+                tr(
+                    lang,
+                    "Fige la fenêtre de la carte et masque sa barre.",
+                    "Freezes the map window and hides its bar.",
+                ),
+                &settings.hotkey_lock,
+            ),
+        ] {
+            row(ui, title, about, MUTED, |ui| {
+                let listening = self.listening == Some(action);
+                let text = if listening { press } else { name };
+                if key(ui, text, listening, Sense::click()).clicked() {
+                    self.listening = Some(action);
+                }
+            });
+        }
+        if let Some(error) = &self.hotkey_error {
+            ui.colored_label(theme::RED, error);
+        }
+        ui.add_space(18.0);
+        ui.label(theme::title(tr(lang, "Sur la carte", "On the map"), 17.0));
+        ui.add_space(8.0);
+        let help: [(&[&str], &str); 6] = [
+            (&[tr(lang, "Molette", "Wheel")], tr(lang, "Zoomer", "Zoom")),
+            (
+                &[tr(lang, "Clic gauche", "Left click")],
+                tr(lang, "Glisser pour déplacer", "Drag to move"),
+            ),
+            (
+                &[
+                    tr(lang, "Page préc.", "Page Up"),
+                    tr(lang, "Page suiv.", "Page Down"),
+                ],
+                tr(lang, "Changer d'étage", "Change floor"),
+            ),
+            (&["Q"], tr(lang, "Liste des quêtes", "Quest list")),
+            (
+                &[tr(lang, "Échap", "Esc")],
+                tr(
+                    lang,
+                    "Fermer l'image ou la fiche",
+                    "Close the image or the quest",
+                ),
+            ),
+            (
+                &["O", "O"],
+                tr(
+                    lang,
+                    "Dans le jeu : afficher les extractions",
+                    "In the game: show the extracts",
+                ),
+            ),
+        ];
+        egui::Grid::new("help")
+            .num_columns(2)
+            .min_col_width(ui.available_width().min(760.0) / 2.0 - 12.0)
+            .spacing([24.0, 16.0])
+            .show(ui, |ui| {
+                for pair in help.chunks(2) {
+                    for (keys, text) in pair {
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                for (i, name) in keys.iter().enumerate() {
+                                    if i > 0 && keys[0] != *name {
+                                        let or = tr(lang, "ou", "or");
+                                        ui.label(RichText::new(or).color(MUTED));
+                                    }
+                                    key(ui, name, false, Sense::hover());
+                                }
+                            });
+                            ui.label(RichText::new(*text).color(MUTED));
+                        });
+                    }
+                    ui.end_row();
+                }
+            });
+    }
+
+    fn tracker(&mut self, ui: &mut egui::Ui, settings: &mut Settings, status: &TrackerStatus) {
+        let lang = settings.lang;
+        let text = tr(
+            lang,
+            "Facultatif : la progression est tenue dans l'outil. Un token permet de reprendre celle \
+             du site, et d'y recopier les changements.",
+            "Optional: progress is kept in the tool. A token imports the one from the site, and \
+             copies the changes there.",
+        );
+        ui.add(egui::Label::new(RichText::new(text).color(BONE)).wrap());
+        ui.add_space(6.0);
+        let title = format!("Token {}", mode_name(settings.mode));
+        let about = tr(
+            lang,
+            "À créer dans les réglages de tarkovtracker.org : lecture (GP) pour l'import, écriture \
+             (WP) pour recopier les changements.",
+            "Create it in the tarkovtracker.org settings: read (GP) for the import, write (WP) to \
+             copy the changes.",
+        );
+        row(ui, &title, about, MUTED, |ui| {
+            let changed = self.draft.trim() != settings.token();
+            let save = ui.add_enabled(changed, primary(tr(lang, "Enregistrer", "Save")));
+            let field = egui::TextEdit::singleline(&mut self.draft)
+                .password(true)
+                .hint_text(match settings.mode {
+                    GameMode::Regular => "PVP_…",
+                    GameMode::Pve => "PVE_…",
+                })
+                .margin(egui::Margin::symmetric(8, 5))
+                .desired_width(200.0);
+            let field = ui.add(field);
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (save.clicked() || enter) && changed {
+                let token = self.draft.trim().to_owned();
+                match settings.mode {
+                    GameMode::Regular => settings.token_pvp = token,
+                    GameMode::Pve => settings.token_pve = token,
+                }
+            }
+        });
+        let title = tr(lang, "Connexion", "Connection");
+        let (text, color) = match status {
+            TrackerStatus::Off => (tr(lang, "Aucun token.", "No token.").to_owned(), MUTED),
+            TrackerStatus::Connecting => (
+                tr(lang, "Connexion en cours…", "Connecting…").to_owned(),
+                MUTED,
+            ),
+            TrackerStatus::Connected { name, can_write } => {
+                let rights = if *can_write {
+                    tr(lang, "lecture et écriture", "read and write")
+                } else {
+                    tr(lang, "lecture seule", "read only")
+                };
+                let name = name.as_deref().unwrap_or("");
+                let label = tr(lang, "Connecté :", "Connected:");
+                (format!("{label} {name} ({rights})"), GREEN)
+            }
+            TrackerStatus::Failed(error) => (error.clone(), GOLD),
+        };
+        let failed = matches!(status, TrackerStatus::Failed(_));
+        row(ui, title, &text, color, |ui| {
+            if failed && ui.button(tr(lang, "Réessayer", "Retry")).clicked() {
+                self.shared.send(Command::Connect);
+            }
+        });
+    }
+}
+
+fn game(ui: &mut egui::Ui, settings: &mut Settings, facts: &Facts) {
+    let lang = settings.lang;
+    let title = tr(lang, "Mode de jeu", "Game mode");
+    let mut about = tr(
+        lang,
+        "Chaque mode a sa progression, ses boss et ses quêtes.",
+        "Each mode has its own progress, bosses and quests.",
+    )
+    .to_owned();
+    let mut color = MUTED;
+    if let Some(mode) = facts.game_mode.filter(|mode| *mode != settings.mode) {
+        let text = tr(lang, "Le jeu est en mode", "The game is in mode");
+        about = format!("{text} {}.", mode_name(mode));
+        color = GOLD;
+    }
+    row(ui, title, &about, color, |ui| {
+        let modes = [GameMode::Regular, GameMode::Pve].map(|m| (m, mode_name(m)));
+        choice(ui, &mut settings.mode, &modes);
+    });
+    let title = tr(lang, "Langue", "Language");
+    let about = tr(
+        lang,
+        "Interface, quêtes et objets.",
+        "Interface, quests and items.",
+    );
+    row(ui, title, about, MUTED, |ui| {
+        let languages = [(Lang::Fr, "Français"), (Lang::En, "English")];
+        choice(ui, &mut settings.lang, &languages);
+    });
+    let title = tr(lang, "Journaux du jeu", "Game logs");
+    let (about, color) = match facts.journal {
+        Some(true) => (
+            tr(
+                lang,
+                "Trouvés. Ils donnent le lieu de la partie et l'état des quêtes.",
+                "Found. They give the raid's location and the quests' state.",
+            ),
+            GREEN,
+        ),
+        Some(false) => (
+            tr(
+                lang,
+                "Introuvables : indiquer le dossier du jeu.",
+                "Not found: set the game folder.",
+            ),
+            GOLD,
+        ),
+        None => (tr(lang, "Recherche en cours…", "Searching…"), MUTED),
+    };
+    row(ui, title, about, color, |ui| {
+        if facts.journal == Some(false) || !settings.game_dir.is_empty() {
+            let field = egui::TextEdit::singleline(&mut settings.game_dir)
+                .hint_text(r"C:\Battlestate Games\EFT")
+                .margin(egui::Margin::symmetric(8, 5))
+                .desired_width(280.0);
+            ui.add(field);
+        }
+    });
+    let title = tr(lang, "Données du jeu", "Game data");
+    let (about, color) = match (&facts.data_error, facts.stale) {
+        (Some(error), _) => (error.as_str(), GOLD),
+        (_, true) => (
+            tr(
+                lang,
+                "Hors ligne : données en cache.",
+                "Offline: cached data.",
+            ),
+            GOLD,
+        ),
+        _ => (
+            tr(
+                lang,
+                "À jour, d'après tarkov.dev.",
+                "Up to date, from tarkov.dev.",
+            ),
+            GREEN,
+        ),
+    };
+    row(ui, title, about, color, |_| {});
+}
+
+fn map(ui: &mut egui::Ui, settings: &mut Settings) {
+    let lang = settings.lang;
+    toggle(
+        ui,
+        &mut settings.open_on_raid,
+        tr(
+            lang,
+            "Ouvrir au chargement d'une partie",
+            "Open when a raid loads",
+        ),
+        tr(
+            lang,
+            "La carte du lieu s'affiche dès l'écran de chargement.",
+            "The map of the location shows from the loading screen.",
+        ),
+    );
+    toggle(
+        ui,
+        &mut settings.close_after_raid,
+        tr(
+            lang,
+            "Fermer à la fin de la partie",
+            "Close when the raid ends",
+        ),
+        "",
+    );
+    let percent = |value: f32| format!("{:.0} %", value * 100.0);
+    let title = tr(lang, "Opacité", "Opacity");
+    row(ui, title, "", MUTED, |ui| {
+        slider(ui, &mut settings.opacity, 0.2..=1.0, 200.0, percent);
+    });
+    let text = tr(
+        lang,
+        "Verrouillée, la carte ne reçoit plus aucun clic, pas même sur le cadenas. Pour \
+         déverrouiller :",
+        "When locked, the map receives no click, not even on the padlock. To unlock:",
+    );
+    toggle(
+        ui,
+        &mut settings.click_through,
+        tr(lang, "Laisser passer la souris", "Let the mouse through"),
+        &format!("{text} {}.", settings.hotkey_lock),
+    );
+    if settings.click_through {
+        let title = tr(lang, "Opacité une fois verrouillée", "Opacity once locked");
+        row(ui, title, "", MUTED, |ui| {
+            slider(ui, &mut settings.locked_opacity, 0.1..=1.0, 200.0, percent);
+        });
+    }
+    let title = tr(lang, "Place de la fenêtre", "Window position");
+    let about = tr(
+        lang,
+        "Ramener la carte à l'écran, à sa taille d'origine.",
+        "Bring the map back on screen, at its original size.",
+    );
+    row(ui, title, about, MUTED, |ui| {
+        if ui.button(tr(lang, "Replacer", "Reset")).clicked() {
+            let position = ViewportCommand::OuterPosition(DEFAULT_POSITION.into());
+            ui.ctx().send_viewport_cmd_to(map_id(), position);
+            let size = ViewportCommand::InnerSize(DEFAULT_SIZE.into());
+            ui.ctx().send_viewport_cmd_to(map_id(), size);
+        }
+    });
+}
+
+/// Réglage : nom et explication à gauche, commande à droite, filet dessous.
+fn row(
+    ui: &mut egui::Ui,
+    title: &str,
+    about: &str,
+    color: Color32,
+    control: impl FnOnce(&mut egui::Ui),
+) {
+    let width = ui.available_width();
+    let left = (width * 0.58).min(width - 220.0);
+    ui.add_space(9.0);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(left);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(RichText::new(title).size(15.5).color(BRIGHT));
+            if !about.is_empty() {
+                let text = RichText::new(about).size(13.0).color(color);
+                ui.add(egui::Label::new(text).wrap());
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), control);
+    });
+    ui.add_space(9.0);
+    let bottom = ui.cursor().top();
+    let line = Stroke::new(1.0, EDGE.gamma_multiply(0.6));
+    let x = ui.cursor().left()..=ui.cursor().left() + width;
+    ui.painter().hline(x, bottom, line);
+}
+
+/// Réglage à cocher : toute la ligne est cliquable.
+fn toggle(ui: &mut egui::Ui, on: &mut bool, title: &str, about: &str) {
+    let top = ui.cursor().min;
+    let width = ui.available_width();
+    let back = ui.painter().add(egui::Shape::Noop);
+    let mut place = egui::Rect::NOTHING;
+    row(ui, title, about, MUTED, |ui| {
+        (place, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+    });
+    let area = egui::Rect::from_min_max(top, egui::Pos2::new(top.x + width, ui.cursor().top()));
+    let id = ui.scope_id().with(("toggle", title));
+    let response = ui.interact(area, id, Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        *on = !*on;
+        ui.ctx().request_repaint();
+    }
+    if response.hovered() {
+        let fill = egui::Shape::rect_filled(area.expand2(Vec2::new(10.0, 0.0)), 0.0, theme::PANEL);
+        ui.painter().set(back, fill);
+    }
+    paint_check(ui.painter(), place, *on, response.hovered());
+}

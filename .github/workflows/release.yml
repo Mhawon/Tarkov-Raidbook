@@ -1,0 +1,47 @@
+# GitHub Actions, pour le clone public. Chaque tag v1.2.3 : tests, puis .exe Windows joint à une
+# release, que l'outil propose comme mise à jour (crates/app/src/update.rs).
+# Forgejo n'exécute pas ce fichier : il a les siens, dans .forgejo/workflows.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Le tag doit être la version du Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          # Un tag d'essai (v1.2.3-beta.1) porte la même version, suivie d'un tiret.
+          test "${TAG%%-*}" = "v$version" || { echo "tag $TAG, version $version"; exit 1; }
+      - name: Outils
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
+          rustup default stable
+      - name: Tests
+        run: cargo test --locked
+      - name: Compiler
+        run: cargo build --locked --release -p tmo-app --target x86_64-pc-windows-gnu
+      - name: Publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # checkout remplace un tag annoté par son commit : son message sert de nouveautés.
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          git for-each-ref "refs/tags/$TAG" --format='%(contents:subject)%0a%0a%(contents:body)' > notes.txt
+          case "$TAG" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          # Brouillon d'abord : la release n'est visible qu'avec son fichier.
+          gh release create "$TAG" --draft $pre --title "$TAG" --notes-file notes.txt \
+            target/x86_64-pc-windows-gnu/release/tarkov-raidbook.exe
+          gh release edit "$TAG" --draft=false

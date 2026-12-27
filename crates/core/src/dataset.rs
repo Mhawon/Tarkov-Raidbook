@@ -1,0 +1,326 @@
+//! Chargement des données : réseau avec ETag, repli sur le cache, puis décodage.
+
+use crate::api::{Error, Fetched, Fetcher, GameMode, Lang};
+use crate::cache::Store;
+use crate::game::{GameData, Kind, Texts, Trader};
+use crate::maps::{self, MapConfig, Point};
+
+const CONFIG_URL: &str =
+    "https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json";
+/// Copie embarquée : utilisée si celle du site est injoignable ou a changé de format.
+const BUNDLED_CONFIG: &[u8] = include_bytes!("../../../assets/maps.json");
+
+pub struct Dataset {
+    pub configs: Vec<MapConfig>,
+    pub game: GameData,
+    pub mode: GameMode,
+    /// Au moins une ressource vient du cache faute de réseau.
+    pub stale: bool,
+}
+
+impl Dataset {
+    /// Fond de carte d'une carte du jeu.
+    pub fn config(&self, normalized_name: &str) -> Option<&MapConfig> {
+        self.configs.iter().find(|c| c.matches(normalized_name))
+    }
+}
+
+pub(crate) struct Resource {
+    name: String,
+    pub body: Vec<u8>,
+    /// À écrire en cache une fois les données validées.
+    fresh: Option<Option<String>>,
+    stale: bool,
+}
+
+pub(crate) fn fetch(
+    fetcher: &dyn Fetcher,
+    store: &Store,
+    name: &str,
+    url: &str,
+) -> Result<Resource, Error> {
+    let cached = store.read(name);
+    let etag = cached.as_ref().and_then(|c| c.etag.as_deref());
+    let resource = |body, fresh, stale| Resource {
+        name: name.to_owned(),
+        body,
+        fresh,
+        stale,
+    };
+    match (fetcher.fetch(url, etag), cached) {
+        (Ok(Fetched::Body { bytes, etag }), _) => Ok(resource(bytes, Some(etag), false)),
+        (Ok(Fetched::NotModified), Some(entry)) => Ok(resource(entry.body, None, false)),
+        (Err(_), Some(entry)) => Ok(resource(entry.body, None, true)),
+        (Err(error), None) => Err(error),
+        (Ok(Fetched::NotModified), None) => Err(Error::Status {
+            status: 304,
+            url: url.to_owned(),
+        }),
+    }
+}
+
+impl Resource {
+    /// Met en cache une ressource reconnue lisible.
+    pub fn keep(&self, store: &Store) {
+        if let Some(etag) = &self.fresh {
+            let _ = store.write(&self.name, &self.body, etag.as_deref());
+        }
+    }
+}
+
+/// Une ressource seule (un SVG, par exemple), mise en cache aussitôt.
+pub fn load_resource(fetcher: &dyn Fetcher, store: &Store, url: &str) -> Result<Vec<u8>, Error> {
+    let name = url.split("://").last().unwrap_or(url);
+    let resource = fetch(fetcher, store, name, url)?;
+    resource.keep(store);
+    Ok(resource.body)
+}
+
+pub fn load(
+    fetcher: &dyn Fetcher,
+    store: &Store,
+    mode: GameMode,
+    lang: Lang,
+) -> Result<Dataset, Error> {
+    let mut names = vec!["maps".to_owned(), "tasks".to_owned()];
+    // L'anglais sert de repli pour les textes pas encore traduits.
+    let langs: &[Lang] = match lang {
+        Lang::Fr => &[Lang::Fr, Lang::En],
+        Lang::En => &[Lang::En],
+    };
+    for lang in langs {
+        for kind in ["maps", "tasks", "items"] {
+            names.push(format!("{kind}_{}", lang.as_str()));
+        }
+    }
+    let paths: Vec<_> = names
+        .iter()
+        .map(|name| format!("{}/{name}", mode.as_str()))
+        .collect();
+    let traders_name = format!("{}/traders", mode.as_str());
+    let traders_url = format!("https://json.tarkov.dev/{traders_name}");
+    let (config, traders, resources) = std::thread::scope(|scope| {
+        let config = scope.spawn(|| fetch(fetcher, store, "maps-config", CONFIG_URL));
+        let traders = scope.spawn(|| fetch(fetcher, store, &traders_name, &traders_url));
+        let tasks: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                scope.spawn(move || {
+                    let url = format!("https://json.tarkov.dev/{path}");
+                    fetch(fetcher, store, path, &url)
+                })
+            })
+            .collect();
+        let resources: Result<Vec<_>, _> = tasks.into_iter().map(join).collect();
+        (join(config), join(traders), resources)
+    });
+    let mut resources = resources?;
+    let mut stale = resources.iter().any(|r| r.stale);
+
+    let texts = Texts::new(resources[2..].iter().map(|r| r.body.as_slice()).collect())
+        .map_err(|source| Error::Parse {
+            what: "traductions",
+            source,
+        })?
+        .with_lang(lang);
+    let mut game =
+        GameData::parse(&resources[0].body, &resources[1].body, &texts).map_err(|source| {
+            Error::Parse {
+                what: "cartes et quêtes",
+                source,
+            }
+        })?;
+    if game.maps.is_empty() {
+        return Err(Error::NoMaps);
+    }
+
+    // Facultatif : sans les paliers, les niveaux des marchands se règlent à la main.
+    if let Ok(resource) = traders {
+        game.traders = Trader::parse(&resource.body);
+        if !game.traders.is_empty() {
+            resources.push(resource);
+        }
+    }
+
+    let parsed = config.ok().and_then(|resource| {
+        let configs = maps::parse(&resource.body).ok().filter(|c| !c.is_empty())?;
+        Some((configs, resource))
+    });
+    let mut configs = match parsed {
+        Some((configs, resource)) => {
+            stale |= resource.stale;
+            resources.push(resource);
+            configs
+        }
+        None => maps::parse(BUNDLED_CONFIG).map_err(|source| Error::Parse {
+            what: "fonds de carte",
+            source,
+        })?,
+    };
+    drop_stray_exits(&mut game, &configs);
+    add_blank_maps(&game, &mut configs);
+    // Tout est lisible : le cache peut être remplacé.
+    for resource in &resources {
+        resource.keep(store);
+    }
+    Ok(Dataset {
+        configs,
+        game,
+        mode,
+        stale,
+    })
+}
+
+/// Au-delà, en mètres, une sortie n'est pas de cette carte. Quelques vraies sorties dépassent du
+/// cadre d'une vingtaine de mètres ; celles de Bois rangées dans Point zéro, de plus de 400.
+const STRAY: f64 = 100.0;
+
+fn drop_stray_exits(game: &mut GameData, configs: &[MapConfig]) {
+    for map in &mut game.maps {
+        let Some(config) = configs.iter().find(|c| c.matches(&map.normalized_name)) else {
+            continue;
+        };
+        let area = config.bounds.expand(STRAY);
+        map.markers.retain(|m| {
+            use Kind::{ExtractPmc, ExtractScav, ExtractShared, Transit};
+            let exit = matches!(m.kind, ExtractPmc | ExtractScav | ExtractShared | Transit);
+            let at = Point {
+                x: m.pos.x,
+                y: m.pos.z,
+            };
+            !exit || area.contains(at)
+        });
+    }
+}
+
+/// En dessous, la carte n'est pas jouable ou pas encore renseignée (didacticiel).
+const ENOUGH: usize = 10;
+
+/// Une carte sans fond serait introuvable dans l'outil, avec ses boss et ses sorties.
+fn add_blank_maps(game: &GameData, configs: &mut Vec<MapConfig>) {
+    for map in &game.maps {
+        let known = configs.iter().any(|c| c.matches(&map.normalized_name));
+        if known || map.markers.len() < ENOUGH {
+            continue;
+        }
+        let points = map.markers.iter().map(|m| (m.pos.x, m.pos.z));
+        configs.extend(MapConfig::blank(&map.normalized_name, points));
+    }
+}
+
+pub(crate) fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    handle
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Point zéro avec une sortie égarée de Bois, et une carte neuve, sans fond ni traductions.
+    fn game() -> GameData {
+        let spawns: Vec<_> = (0..12)
+            .map(|i| {
+                let x = i * 20;
+                format!(
+                    r#"{{"categories":["player"],"sides":["pmc"],"position":{{"x":{x},"y":0,"z":-50}}}}"#
+                )
+            })
+            .collect();
+        let exit = |name: &str, x: i32, z: i32| {
+            format!(r#"{{"name":"{name}","faction":"pmc","position":{{"x":{x},"y":0,"z":{z}}}}}"#)
+        };
+        let way = |id: u8, to: &str, key: &str| {
+            format!(
+                r#"{{"id":"{id}","map":"{to}","description":"{key}","position":{{"x":0,"y":0,"z":0}}}}"#
+            )
+        };
+        let maps = format!(
+            r#"{{"data":{{"maps":{{
+            "g":{{"id":"g","name":"g Name","normalizedName":"ground-zero",
+              "extracts":[{},{},{}],"transits":[{},{},{}]}},
+            "n":{{"id":"n","name":"n Name","normalizedName":"new-map","spawns":[{}],
+              "bosses":[{{"mob":"bossPovadyr","spawnChance":1,"spawnLocations":[
+                {{"chance":1,"positions":[{{"x":10,"y":0,"z":10}}]}}]}}]}},
+            "t":{{"id":"t","name":"t Name","normalizedName":"tutorial"}}}}}}}}"#,
+            exit("Near", 0, 0).replace(r#""faction":"pmc","#, ""),
+            exit("Edge", -113, 65),
+            exit("East Gate", 220, -705),
+            way(1, "n", "tr_1_DESC"),
+            way(2, "n", "tr_2_DESC"),
+            way(3, "g", "tr_3_DESC"),
+            spawns.join(","),
+        );
+        let words = br#"{"data":{"n Name":"End of the Line","g Name":"Point zero",
+            "bossPovadyr":"bossPovadyr","tr_1_DESC":"tr_1_DESC","tr_2_DESC":"tr_2_DESC"}}"#;
+        let texts = Texts::new(vec![words, words]).unwrap();
+        GameData::parse(maps.as_bytes(), b"{}", &texts).unwrap()
+    }
+
+    #[test]
+    fn stray_exits_are_dropped() {
+        let mut game = game();
+        drop_stray_exits(&mut game, &maps::parse(BUNDLED_CONFIG).unwrap());
+        let names: Vec<_> = game.maps[0]
+            .markers
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Near",
+                "Edge",
+                "Transit vers End of the Line (1)",
+                "Transit vers End of the Line (2)",
+                "Transit vers Point zero",
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_faction_comes_from_the_other_variant() {
+        let gate = |faction: &str, x: f64| {
+            format!(r#"{{"name":"Gate 3",{faction}"position":{{"x":{x},"y":0,"z":0}}}}"#)
+        };
+        let maps = format!(
+            r#"{{"data":{{"maps":{{
+            "d":{{"id":"d","name":"d","normalizedName":"factory","extracts":[{},{}]}},
+            "n":{{"id":"n","name":"n","normalizedName":"night-factory","extracts":[{},{},{}]}}}}}}}}"#,
+            gate(r#""faction":"scav","#, 0.0),
+            gate(r#""faction":"pmc","#, 3.0),
+            gate("", 0.001),
+            gate("", 3.001),
+            gate("", 50.0),
+        );
+        let game = GameData::parse(maps.as_bytes(), b"{}", &Texts::default()).unwrap();
+        let kinds: Vec<_> = game.maps[1].markers.iter().map(|m| m.kind).collect();
+        assert_eq!(
+            kinds,
+            [Kind::ExtractScav, Kind::ExtractPmc, Kind::ExtractShared]
+        );
+        assert_eq!(game.skipped, 0);
+    }
+
+    #[test]
+    fn map_without_background_is_still_shown() {
+        let game = game();
+        let mut configs = maps::parse(BUNDLED_CONFIG).unwrap();
+        let before = configs.len();
+        add_blank_maps(&game, &mut configs);
+        // Le didacticiel, vide, reste absent.
+        assert_eq!(configs.len(), before + 1);
+        let config = configs.last().unwrap();
+        assert!(config.matches("new-map") && config.is_blank());
+        for marker in &game.maps[1].markers {
+            let at = config.project(marker.pos.x, marker.pos.z);
+            assert!(config.world_rect().contains(at));
+            assert!(config.is_on(None, marker.pos.x, marker.pos.z, marker.bottom, marker.top));
+        }
+        assert_eq!(game.maps[1].bosses[0].name, "Povodyr");
+        // Le fond du site, dès qu'il existe, a la priorité.
+        add_blank_maps(&game, &mut configs);
+        assert_eq!(configs.len(), before + 1);
+    }
+}
