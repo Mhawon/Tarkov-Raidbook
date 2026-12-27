@@ -22,7 +22,7 @@ L'outil ne touche pas au jeu : ni lecture mémoire, ni injection. Il lit l'écra
 |---|---|
 | ![Dossier d'une quête](docs/images/quests.webp) | ![Fiche de la clé RB-VO](docs/images/items.webp) |
 | **Besoins** | **Premier lancement** |
-| ![Objets à réunir](docs/images/needs.webp) | ![Choix de la méthode](docs/images/setup.webp) |
+| ![Objets à réunir](docs/images/needs.webp) | ![Vérification du profil](docs/images/setup.webp) |
 
 ## Installation
 
@@ -30,7 +30,7 @@ L'outil ne touche pas au jeu : ni lecture mémoire, ni injection. Il lit l'écra
 2. Le lancer. Il n'est pas signé : si SmartScreen s'affiche, choisir **Informations complémentaires**, puis **Exécuter quand même**.
 3. Mettre le jeu en **fenêtré sans bordure** : en plein écran exclusif, Windows n'affiche rien par-dessus.
 
-Au premier lancement, choisir **PvP ou PvE**, puis comment reprendre la progression : lire l'écran du jeu (recommandé) ou ses journaux. Rien n'est enregistré avant la vérification finale.
+Au premier lancement, choisir **PvP ou PvE**, puis ouvrir les listes de quêtes dans le jeu : l'outil lit la progression à l'écran et la vérifie avec les journaux. Rien n'est enregistré avant la vérification finale.
 
 ## Commandes
 

@@ -23,8 +23,6 @@ pub enum Command {
     Configure,
     /// Vérifier le token, si ce n'est pas déjà fait.
     Connect,
-    /// Lire la progression du site, pour un import.
-    ReadSite,
     /// Avancement d'un objectif, par exemple 3 sur 15.
     SetCount {
         mode: GameMode,
@@ -119,7 +117,6 @@ impl Engine {
                     self.shared.lock().notice = None;
                     self.connect();
                 }
-                Ok(Command::ReadSite) => self.read_site(),
                 Ok(Command::Send {
                     mode,
                     objectives,

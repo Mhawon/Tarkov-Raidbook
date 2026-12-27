@@ -1,26 +1,23 @@
-//! Setup : mode de jeu, méthode, lecture, vérification. Il prend toute la fenêtre tant que le mode
+//! Setup : mode de jeu, lecture de l'écran, vérification. Il prend toute la fenêtre tant que le mode
 //! affiché n'a pas de profil, et sert aussi à relire la progression plus tard.
 //!
 //! La lecture de l'écran est dans `reading.rs`, la dernière étape dans `setup_check.rs`.
-
-use std::collections::HashMap;
 
 use eframe::egui::{
     self, Align, Align2, Color32, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Sense,
     Shape, Stroke, StrokeKind, UiBuilder, Vec2,
 };
-use tmo_core::{GameMode, Lang, Profile, QuestEvent, QuestState, TaskState};
+use tmo_core::{GameMode, Lang, Profile, QuestState, Reset};
 
 use crate::engine::Command;
 use crate::overlay::wake;
 use crate::reading;
-use crate::setup_check::{Preview, day};
-use crate::state::{Page, Shared, TrackerStatus, rank};
+use crate::state::{Page, Shared, rank};
 use crate::text::{mode_name, tr};
 use crate::theme::{self, BLACK, BONE, BRIGHT, CYAN, EDGE, GOLD, GREEN, MUTED, PANEL, RAISED, RED};
 use crate::tiles::Tiles;
 use crate::traders::Session;
-use crate::widgets::{check, choice, primary, tag};
+use crate::widgets::{choice, primary, tag};
 
 /// Largeur du contenu.
 const WIDTH: f32 = 1040.0;
@@ -30,20 +27,8 @@ const GAP: f32 = 16.0;
 enum Step {
     #[default]
     Mode,
-    Method,
     Read,
     Check,
-}
-
-/// D'où vient la progression.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Method {
-    #[default]
-    Screen,
-    Logs,
-    /// TarkovTracker.
-    Site,
-    Blank,
 }
 
 /// Choix en cours. Rien n'est écrit dans le profil avant la fin.
@@ -51,17 +36,15 @@ pub enum Method {
 pub struct Setup {
     open: bool,
     step: Step,
-    pub method: Method,
-    /// Sources retenues par « Journaux » et « TarkovTracker ».
-    pub logs: bool,
-    pub site: bool,
-    /// Prendre aussi les quêtes sur lesquelles elles se contredisent.
-    pub trust: bool,
-    token: String,
     /// Corrigés à la main à la dernière étape.
     pub level: Option<u32>,
     pub faction: Option<String>,
-    pub preview: Option<Preview>,
+    /// État donné à la main aux quêtes que l'écran laisse en suspens.
+    pub answers: std::collections::BTreeMap<String, Option<QuestState>>,
+    /// Garder aussi ce que les journaux ont d'avant une remise à zéro.
+    pub whole: bool,
+    /// Remise à zéro trouvée, avec ce qui a servi à la chercher.
+    pub(crate) reset: Option<(GameMode, usize, Option<Reset>)>,
 }
 
 impl Setup {
@@ -74,18 +57,14 @@ impl Setup {
 
     fn begin(&mut self, shared: &Shared) {
         let state = shared.lock();
-        let ready = [GameMode::Regular, GameMode::Pve].map(|m| state.profiles.get(m).ready);
         let step = if state.session.is_some() {
             Step::Read
-        } else if ready.contains(&true) {
-            Step::Method
         } else {
             Step::Mode
         };
         *self = Self {
             open: true,
             step,
-            token: state.settings.token().to_owned(),
             ..Self::default()
         };
     }
@@ -120,8 +99,7 @@ impl Setup {
                         ui.add_space(26.0);
                         match self.step {
                             Step::Mode => self.modes(ui, shared, lang),
-                            Step::Method => self.methods(ui, shared, lang),
-                            Step::Read if self.method == Method::Screen => {
+                            Step::Read => {
                                 title(
                                     ui,
                                     tr(lang, "Lecture de l'écran", "Screen reading"),
@@ -135,7 +113,6 @@ impl Setup {
                                 );
                                 reading::progress(ui, shared, lang, tiles);
                             }
-                            Step::Read => self.sources(ui, shared, lang),
                             Step::Check => self.check(ui, shared, lang, tiles),
                         }
                     });
@@ -147,23 +124,16 @@ impl Setup {
     /// Étapes, en barre de chargement du jeu ; un clic revient à une étape passée.
     fn steps(&mut self, ui: &mut egui::Ui, shared: &Shared, lang: Lang) {
         let mode = shared.lock().settings.mode;
-        let method = match self.method {
-            Method::Screen => tr(lang, "Écran du jeu", "Game screen"),
-            Method::Logs => tr(lang, "Journaux", "Logs"),
-            Method::Site => "TarkovTracker",
-            Method::Blank => tr(lang, "Départ de zéro", "From scratch"),
-        };
         let steps = [
             (
                 Step::Mode,
                 tr(lang, "Mode de jeu", "Game mode"),
                 mode_name(mode),
             ),
-            (Step::Method, tr(lang, "Méthode", "Method"), method),
             (Step::Read, tr(lang, "Lecture", "Reading"), ""),
             (Step::Check, tr(lang, "Vérification", "Check"), ""),
         ];
-        let width = (ui.available_width() - 18.0) / 4.0;
+        let width = (ui.available_width() - 12.0) / 3.0;
         let mut to = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -203,14 +173,9 @@ impl Setup {
 
     /// Change d'étape. L'écran n'est lu que pendant la sienne.
     fn go(&mut self, shared: &Shared, step: Step) {
-        // Rien à lire en partant de zéro.
-        self.step = if self.method == Method::Blank && step == Step::Read {
-            Step::Method
-        } else {
-            step
-        };
+        self.step = step;
         if let Some(session) = &mut shared.lock().session {
-            session.running = self.step == Step::Read && self.method == Method::Screen;
+            session.running = self.step == Step::Read;
         }
     }
 
@@ -223,10 +188,7 @@ impl Setup {
                 .session
                 .as_ref()
                 .is_some_and(|s| !s.reading.is_empty());
-            let can = match self.method {
-                Method::Screen => read && state.data.is_some(),
-                _ => self.sources_ready(&state),
-            };
+            let can = read && state.data.is_some();
             (
                 mode,
                 state.profile().ready,
@@ -249,7 +211,6 @@ impl Setup {
                     if ui.add(back).clicked() {
                         let step = match self.step {
                             Step::Check => Step::Read,
-                            Step::Read => Step::Method,
                             _ => Step::Mode,
                         };
                         self.go(shared, step);
@@ -320,16 +281,22 @@ impl Setup {
                 state.importing[rank(old)] = !state.profiles.get(old).ready;
                 state.session = None;
                 state.settings.mode = mode;
-                self.token = state.settings.token().to_owned();
-                self.preview = None;
                 (self.level, self.faction) = (None, None);
+                self.answers.clear();
             }
             old != mode
         };
         if changed {
             shared.send(Command::Configure);
         }
-        self.step = Step::Method;
+        {
+            let mut state = shared.lock();
+            // Une lecture laissée en route reprend où elle en était.
+            state.session.get_or_insert_with(|| Session::new(mode));
+            // La carte cacherait la page.
+            state.visible = false;
+        }
+        self.go(shared, Step::Read);
     }
 
     fn modes(&mut self, ui: &mut egui::Ui, shared: &Shared, lang: Lang) {
@@ -395,351 +362,6 @@ impl Setup {
             ui.ctx().request_repaint();
         }
     }
-
-    fn methods(&mut self, ui: &mut egui::Ui, shared: &Shared, lang: Lang) {
-        let (raid, journal, ready) = {
-            let state = shared.lock();
-            (state.raid.is_some(), state.journal, state.profile().ready)
-        };
-        title(
-            ui,
-            tr(lang, "Reprendre la progression", "Bring in the progress"),
-            tr(
-                lang,
-                "Deux façons de la relever. Elle suit ensuite le jeu toute seule, d'après ses journaux.",
-                "Two ways to collect it. It then follows the game by itself, from its logs.",
-            ),
-        );
-        let mut chosen = None;
-        pair(ui, 348.0, |ui, i, size| {
-            let card = if i == 0 {
-                Card {
-                    picture: screen,
-                    name: tr(lang, "Lire l'écran du jeu", "Read the game screen"),
-                    badge: Some(tr(lang, "Recommandé", "Recommended")),
-                    about: tr(
-                        lang,
-                        "Ouvrir les marchands puis les quêtes dans le jeu, et faire défiler les listes.",
-                        "Open the traders, then the tasks in the game, and scroll through the lists.",
-                    ),
-                    points: vec![
-                        (
-                            true,
-                            tr(
-                                lang,
-                                "Toutes les quêtes, même les plus anciennes",
-                                "Every quest, even the oldest ones",
-                            )
-                            .into(),
-                        ),
-                        (
-                            true,
-                            tr(
-                                lang,
-                                "Niveau et réputation exacts",
-                                "Exact level and reputation",
-                            )
-                            .into(),
-                        ),
-                        (
-                            false,
-                            if raid {
-                                tr(
-                                    lang,
-                                    "Indisponible : une partie est en cours",
-                                    "Unavailable: a raid is running",
-                                )
-                            } else {
-                                tr(
-                                    lang,
-                                    "Le jeu doit être ouvert, hors partie",
-                                    "The game must be open, out of a raid",
-                                )
-                            }
-                            .into(),
-                        ),
-                    ],
-                }
-            } else {
-                Card {
-                    picture: logs,
-                    name: tr(lang, "Lire les journaux du jeu", "Read the game logs"),
-                    badge: None,
-                    about: tr(
-                        lang,
-                        "Reprendre les quêtes que le jeu a notées dans ses fichiers.",
-                        "Take the quests that the game wrote down in its files.",
-                    ),
-                    points: vec![
-                        (
-                            true,
-                            tr(
-                                lang,
-                                "Immédiat, sans ouvrir le jeu",
-                                "Immediate, without opening the game",
-                            )
-                            .into(),
-                        ),
-                        (
-                            false,
-                            tr(
-                                lang,
-                                "Incomplet si d'anciens journaux ont été effacés",
-                                "Incomplete if old logs were deleted",
-                            )
-                            .into(),
-                        ),
-                        (
-                            false,
-                            if journal == Some(false) {
-                                tr(
-                                    lang,
-                                    "Introuvables : dossier du jeu à indiquer",
-                                    "Not found: the game folder is needed",
-                                )
-                            } else {
-                                tr(
-                                    lang,
-                                    "Niveau à saisir, réputation estimée",
-                                    "Level to enter, reputation estimated",
-                                )
-                            }
-                            .into(),
-                        ),
-                    ],
-                }
-            };
-            if card.show(ui, size, i == 1 || !raid).clicked() {
-                chosen = Some([Method::Screen, Method::Logs][i]);
-            }
-        });
-        ui.add_space(18.0);
-        ui.horizontal_wrapped(|ui| {
-            let text = tr(lang, "Autres points de départ", "Other starting points");
-            ui.label(RichText::new(text).color(MUTED));
-            ui.add_space(4.0);
-            if ui.button("TarkovTracker").clicked() {
-                chosen = Some(Method::Site);
-            }
-            if !ready {
-                let hint = tr(
-                    lang,
-                    "Pour un personnage neuf : seul ce qui arrivera dans le jeu sera suivi.",
-                    "For a new character: only what happens in the game from now on is followed.",
-                );
-                let button = ui.button(tr(lang, "Partir de zéro", "Start from scratch"));
-                if button.on_hover_text(hint).clicked() {
-                    chosen = Some(Method::Blank);
-                }
-            }
-        });
-        if let Some(method) = chosen {
-            self.choose_method(shared, method);
-            wake(ui.ctx());
-        }
-    }
-
-    fn choose_method(&mut self, shared: &Shared, method: Method) {
-        self.method = method;
-        self.preview = None;
-        self.level = None;
-        self.logs = matches!(method, Method::Logs | Method::Site);
-        self.site = method == Method::Site;
-        let mut read_site = false;
-        {
-            let mut state = shared.lock();
-            if method == Method::Screen {
-                let mode = state.settings.mode;
-                // Une lecture laissée en route reprend où elle en était.
-                state.session.get_or_insert_with(|| Session::new(mode));
-                // La carte cacherait la page.
-                state.visible = false;
-            } else if method == Method::Site {
-                read_site = !state.settings.token().is_empty();
-            }
-        }
-        if read_site {
-            shared.send(Command::ReadSite);
-        }
-        let step = if method == Method::Blank {
-            Step::Check
-        } else {
-            Step::Read
-        };
-        self.go(shared, step);
-    }
-
-    /// Les sources cochées ont répondu, et l'une d'elles au moins a quelque chose.
-    fn sources_ready(&self, state: &crate::state::State) -> bool {
-        let mode = state.settings.mode;
-        let logs = self.logs && !state.history[rank(mode)].is_empty();
-        let site = self.site && state.site.is_some();
-        let waiting = self.logs && state.journal != Some(false) && !state.history_read
-            || self.site && state.site.is_none();
-        state.data.is_some() && (logs || site) && !waiting
-    }
-
-    fn sources(&mut self, ui: &mut egui::Ui, shared: &Shared, lang: Lang) {
-        let (name, about) = if self.method == Method::Site {
-            (
-                "TarkovTracker",
-                tr(
-                    lang,
-                    "Reprendre la progression du site, complétée par les journaux du jeu.",
-                    "Take the progress from the site, completed by the game logs.",
-                ),
-            )
-        } else {
-            (
-                tr(lang, "Journaux du jeu", "Game logs"),
-                tr(
-                    lang,
-                    "Les quêtes que le jeu a notées depuis la plus ancienne session encore sur le \
-                     disque.",
-                    "The quests that the game wrote down since the oldest session still on the disk.",
-                ),
-            )
-        };
-        title(ui, name, about);
-        if self.method == Method::Site {
-            self.site_card(ui, shared, lang);
-            self.logs_card(ui, shared, lang);
-        } else {
-            self.logs_card(ui, shared, lang);
-            self.site_card(ui, shared, lang);
-        }
-    }
-
-    fn logs_card(&mut self, ui: &mut egui::Ui, shared: &Shared, lang: Lang) {
-        let (journal, read, events) = {
-            let state = shared.lock();
-            let known = |e: &&QuestEvent| {
-                let data = state.data.as_ref();
-                data.is_some_and(|d| d.game.quest(&e.id).is_some())
-            };
-            let history = &state.history[rank(state.settings.mode)];
-            let mut events: Vec<_> = history.iter().filter(known).cloned().collect();
-            events.sort_by_key(|e| e.at);
-            (state.journal, state.history_read, events)
-        };
-        panel(ui, |ui| {
-            let name = tr(lang, "Journaux du jeu", "Game logs");
-            check(ui, &mut self.logs, name);
-            if journal == Some(false) {
-                game_folder(ui, shared, lang);
-            } else if !read {
-                wait(ui, tr(lang, "Lecture en cours…", "Reading…"));
-            } else if events.is_empty() {
-                let text = tr(
-                    lang,
-                    "Aucune quête trouvée pour ce mode de jeu.",
-                    "No quest found for this game mode.",
-                );
-                ui.label(RichText::new(text).color(GOLD));
-            } else {
-                // Dans l'ordre des dates : seul le dernier état d'une quête compte.
-                let last: HashMap<_, _> = events.iter().map(|e| (&e.id, e.state)).collect();
-                let count = |state| last.values().filter(|s| **s == state).count();
-                figures(
-                    ui,
-                    lang,
-                    count(QuestState::Taken),
-                    count(QuestState::Done),
-                    count(QuestState::Failed),
-                );
-                let since = day(lang, events.first().map_or(0, |e| e.at));
-                let text = tr(lang, "Depuis le", "Since");
-                ui.label(RichText::new(format!("{text} {since}")).color(MUTED));
-            }
-        });
-    }
-
-    fn site_card(&mut self, ui: &mut egui::Ui, shared: &Shared, lang: Lang) {
-        let (tracker, site, own, mode) = {
-            let state = shared.lock();
-            let own = state.settings.token().to_owned();
-            (
-                state.tracker.clone(),
-                state.site.clone(),
-                own,
-                state.settings.mode,
-            )
-        };
-        panel(ui, |ui| {
-            let was = self.site;
-            check(ui, &mut self.site, "TarkovTracker");
-            if self.site && !was && !own.is_empty() && site.is_none() {
-                shared.send(Command::ReadSite);
-            }
-            if !self.site {
-                let text = tr(
-                    lang,
-                    "Facultatif : ajoute la progression d'un compte tarkovtracker.org.",
-                    "Optional: adds the progress of a tarkovtracker.org account.",
-                );
-                ui.label(RichText::new(text).color(MUTED));
-                return;
-            }
-            let text = tr(
-                lang,
-                "Token à créer dans les réglages du site, avec le droit de lecture (GP).",
-                "Create a token in the site's settings, with the read right (GP).",
-            );
-            ui.label(RichText::new(text).color(MUTED));
-            ui.horizontal(|ui| {
-                let hint = match mode {
-                    GameMode::Regular => "PVP_…",
-                    GameMode::Pve => "PVE_…",
-                };
-                let field = egui::TextEdit::singleline(&mut self.token)
-                    .password(true)
-                    .hint_text(hint)
-                    .margin(Margin::symmetric(8, 6))
-                    .desired_width(260.0);
-                let field = ui.add(field);
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let token = self.token.trim().to_owned();
-                let new = token != own;
-                let failed = matches!(tracker, TrackerStatus::Failed(_));
-                let text = if failed && !new {
-                    tr(lang, "Réessayer", "Retry")
-                } else {
-                    tr(lang, "Connecter", "Connect")
-                };
-                let can = !token.is_empty() && (new || failed);
-                let clicked = ui.add_enabled(can, primary(text)).clicked();
-                if can && (clicked || enter) {
-                    if new {
-                        let settings = &mut shared.lock().settings;
-                        match mode {
-                            GameMode::Regular => settings.token_pvp = token,
-                            GameMode::Pve => settings.token_pve = token,
-                        }
-                    }
-                    shared.send(if new {
-                        Command::Configure
-                    } else {
-                        Command::ReadSite
-                    });
-                }
-            });
-            match (&tracker, &site) {
-                (TrackerStatus::Failed(error), _) => {
-                    ui.label(RichText::new(error).color(GOLD));
-                }
-                (_, Some(site)) => {
-                    let count = |test: fn(&TaskState) -> bool| {
-                        site.tasks.values().filter(|t| test(t)).count()
-                    };
-                    let done = count(|t| t.complete && !t.failed);
-                    let failed = count(|t| t.failed);
-                    figures(ui, lang, 0, done, failed);
-                }
-                _ if !own.is_empty() => wait(ui, tr(lang, "Connexion…", "Connecting…")),
-                _ => {}
-            }
-        });
-    }
 }
 
 pub fn other(mode: GameMode) -> GameMode {
@@ -784,7 +406,7 @@ pub fn panel(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(12.0);
 }
 
-fn wait(ui: &mut egui::Ui, text: &str) {
+pub fn wait(ui: &mut egui::Ui, text: &str) {
     ui.horizontal(|ui| {
         ui.spinner();
         ui.label(RichText::new(text).color(MUTED));
@@ -1000,76 +622,18 @@ fn computers(painter: &egui::Painter, rect: Rect, ink: Color32) {
     }
 }
 
-/// La page des marchands du jeu, en train d'être lue.
-fn screen(painter: &egui::Painter, rect: Rect, ink: Color32) {
-    let frame = Rect::from_center_size(rect.center(), Vec2::new(172.0, 97.0));
-    let edge = Stroke::new(2.0, ink);
-    painter.rect(frame, 0.0, BLACK, edge, StrokeKind::Outside);
-    let at = |x: f32, y: f32| frame.min + Vec2::new(x, y);
-    for i in 0..7 {
-        let tab = Rect::from_min_size(at(8.0 + i as f32 * 14.0, 8.0), Vec2::splat(10.0));
-        painter.rect_filled(tab, 0.0, if i == 2 { ink } else { EDGE });
-    }
-    // Couleurs du jeu : bleu, terminée ; orange, en cours.
-    let blue = Color32::from_rgb(58, 108, 132);
-    let orange = Color32::from_rgb(168, 112, 48);
-    for (i, color) in [blue, blue, orange, EDGE, orange].into_iter().enumerate() {
-        let row = Rect::from_min_size(at(8.0, 25.0 + i as f32 * 13.0), Vec2::new(66.0, 10.0));
-        painter.rect_filled(row, 0.0, color);
-    }
-    let side = Rect::from_min_max(at(82.0, 25.0), at(164.0, 87.0));
-    painter.rect_filled(side, 0.0, PANEL);
-    let y = at(0.0, 55.0).y;
-    let beam = Rect::from_min_max(
-        Pos2::new(frame.left(), y - 13.0),
-        Pos2::new(frame.right(), y),
-    );
-    theme::fade(
-        painter,
-        beam,
-        Color32::TRANSPARENT,
-        CYAN.gamma_multiply(0.35),
-    );
-    let line = frame.left() - 9.0..=frame.right() + 9.0;
-    painter.hline(line, y, Stroke::new(2.0, CYAN));
-}
-
-/// Des fichiers de texte.
-fn logs(painter: &egui::Painter, rect: Rect, ink: Color32) {
-    for i in (0..3).rev() {
-        let shift = Vec2::new(i as f32 * 15.0 - 15.0, i as f32 * -7.0 + 7.0);
-        let page = Rect::from_center_size(rect.center() + shift, Vec2::new(88.0, 84.0));
-        let front = i == 0;
-        let edge = Stroke::new(
-            if front { 2.0 } else { 1.0 },
-            if front { ink } else { MUTED },
-        );
-        painter.rect(page, 0.0, BLACK, edge, StrokeKind::Outside);
-        if !front {
-            continue;
-        }
-        for (row, width) in [60.0, 42.0, 66.0, 30.0, 54.0, 62.0].into_iter().enumerate() {
-            let at = page.min + Vec2::new(10.0, 11.0 + row as f32 * 11.5);
-            let color = if row == 2 { GREEN } else { EDGE };
-            painter.rect_filled(Rect::from_min_size(at, Vec2::new(width, 4.0)), 0.0, color);
-        }
-    }
-}
-
 impl Shared {
-    /// Reprend la progression du mode affiché, par l'écran directement ou selon la méthode choisie.
-    pub fn start_setup(&self, screen: bool) {
+    /// Reprend la progression du mode affiché, par la lecture de l'écran.
+    pub fn start_setup(&self) {
         let mut state = self.lock();
         let mode = state.settings.mode;
         state.importing[rank(mode)] = true;
         state.reread = true;
         state.history_read = false;
         state.history_run += 1;
-        state.session = screen.then(|| Session::new(mode));
-        if screen {
-            // La carte cacherait la page.
-            state.visible = false;
-        }
+        state.session = Some(Session::new(mode));
+        // La carte cacherait la page.
+        state.visible = false;
     }
 
     /// Abandonne une relecture. Sans profil, le setup reste à faire.

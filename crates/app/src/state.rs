@@ -660,6 +660,8 @@ impl Shared {
             return;
         }
         let seen = profile.seen;
+        let mut profile = profile;
+        profile.retaken.clear();
         *state.profiles.edit(mode) = profile;
         state.importing[rank(mode)] = false;
         // Arrivé depuis le résumé : pas encore dans ce profil.

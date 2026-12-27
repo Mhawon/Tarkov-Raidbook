@@ -464,10 +464,10 @@ impl App {
         let lang = settings.lang;
         let text = tr(
             lang,
-            "Facultatif : la progression est tenue dans l'outil. Un token permet de reprendre celle \
-             du site, et d'y recopier les changements.",
-            "Optional: progress is kept in the tool. A token imports the one from the site, and \
-             copies the changes there.",
+            "Facultatif : la progression est tenue dans l'outil. Un token permet de la recopier \
+             sur le site, qui aide aussi à vérifier la lecture de l'écran.",
+            "Optional: progress is kept in the tool. A token copies it to the site, which \
+             also helps to check the screen reading.",
         );
         ui.add(egui::Label::new(RichText::new(text).color(BONE)).wrap());
         ui.add_space(6.0);

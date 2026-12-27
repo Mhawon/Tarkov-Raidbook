@@ -22,7 +22,7 @@ The tool does not touch the game: no memory reading, no injection. It reads the 
 |---|---|
 | ![Quest page](docs/images/quests.webp) | ![RB-VO key page](docs/images/items.webp) |
 | **Needs** | **First launch** |
-| ![Items to gather](docs/images/needs.webp) | ![Choosing a method](docs/images/setup.webp) |
+| ![Items to gather](docs/images/needs.webp) | ![Checking the profile](docs/images/setup.webp) |
 
 The interface is available in English and French; these screenshots are in French.
 
@@ -32,7 +32,7 @@ The interface is available in English and French; these screenshots are in Frenc
 2. Run it. It is not signed: if SmartScreen shows up, click **More info**, then **Run anyway**.
 3. Set the game to **borderless windowed**: in exclusive full screen, Windows shows nothing on top.
 
-On first launch, pick **PvP or PvE**, then how to import your progress: read the game's screen (recommended) or its logs. Nothing is saved before the final check.
+On first launch, pick **PvP or PvE**, then open your task lists in the game: the tool reads your progress on screen and checks it against the logs. Nothing is saved before the final check.
 
 ## Controls
 

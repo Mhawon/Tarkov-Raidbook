@@ -194,6 +194,9 @@ impl Dashboard {
                         tree = true;
                         ctx.request_repaint();
                     }
+                    if matches!(shown.status, Status::Taken | Status::Available) {
+                        card.focus_button(ui, quest);
+                    }
                     card.hide_button(ui, quest);
                 });
                 card.conditions(ui, shown);

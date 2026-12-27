@@ -233,17 +233,7 @@ fn profile(
         let hint = tr(lang, "Indisponible pendant une partie", "Not during a raid");
         let button = ui.add_enabled(!raid, primary(label));
         if button.on_disabled_hover_text(hint).clicked() {
-            shared.start_setup(true);
-            wake(ui.ctx());
-        }
-        let hint = tr(
-            lang,
-            "Journaux du jeu ou TarkovTracker, avec une vérification avant d'enregistrer",
-            "Game logs or TarkovTracker, with a check before saving",
-        );
-        let button = ui.button(tr(lang, "Autre méthode…", "Another method…"));
-        if button.on_hover_text(hint).clicked() {
-            shared.start_setup(false);
+            shared.start_setup();
             wake(ui.ctx());
         }
     });

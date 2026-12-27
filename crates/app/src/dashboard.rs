@@ -13,7 +13,7 @@ use crate::dossier::{Viewer, marks, portrait};
 use crate::engine::Command;
 use crate::overlay::wake;
 use crate::quest_card::{
-    Card, GREY, eye_button, paint_trader, quest_state, reason_text, search_field,
+    Card, GREY, eye_button, focus_mark, paint_trader, quest_state, reason_text, search_field,
 };
 use crate::report;
 use crate::settings::Settings;
@@ -180,7 +180,7 @@ impl Dashboard {
 
     /// Ce qui a échoué, sur toutes les pages.
     pub fn notices(&self, ui: &mut egui::Ui) {
-        let (lang, tracker, notice, setup) = {
+        let (lang, tracker, notice, setup, reset) = {
             let state = self.shared.lock();
             let notice = state.profile_notice.clone().or(state.notice.clone());
             (
@@ -188,6 +188,7 @@ impl Dashboard {
                 state.tracker.clone(),
                 notice,
                 state.setting_up(),
+                state.profile().looks_reset() && !state.setting_up(),
             )
         };
         let failed = match tracker {
@@ -195,7 +196,7 @@ impl Dashboard {
             TrackerStatus::Failed(error) if !setup => Some(error),
             _ => None,
         };
-        if failed.is_none() && notice.is_none() {
+        if failed.is_none() && notice.is_none() && !reset {
             return;
         }
         let frame = Frame::new()
@@ -207,6 +208,26 @@ impl Dashboard {
                     ui.colored_label(theme::GOLD, error);
                     if ui.button(tr(lang, "Réessayer", "Retry")).clicked() {
                         self.shared.send(Command::Connect);
+                    }
+                });
+            }
+            if reset {
+                ui.horizontal_wrapped(|ui| {
+                    let text = tr(
+                        lang,
+                        "Des quêtes déjà terminées viennent d'être reprises : wipe ou prestige ?",
+                        "Quests already completed were just taken again: wipe or prestige?",
+                    );
+                    ui.colored_label(theme::GOLD, text);
+                    let text = tr(lang, "Refaire le profil", "Redo the profile");
+                    if ui.button(text).clicked() {
+                        self.shared.start_setup();
+                    }
+                    let text = tr(lang, "Garder le profil", "Keep the profile");
+                    if ui.button(text).clicked() {
+                        let mut state = self.shared.lock();
+                        let mode = state.settings.mode;
+                        state.profiles.edit(mode).retaken.clear();
                     }
                 });
             }
@@ -564,7 +585,7 @@ impl Dashboard {
             _ => GREY,
         };
         let text = icon.right_top() + Vec2::new(10.0, -2.0);
-        let width = rect.right() - 38.0 - text.x;
+        let width = rect.right() - if open { 62.0 } else { 38.0 } - text.x;
         line(ui.painter(), text, &quest.quest.name, 15.0, color, width);
         let under = icon.left_bottom() + Vec2::new(icon.width() + 10.0, -14.0);
         if quest.status == Status::Locked {
@@ -600,6 +621,15 @@ impl Dashboard {
             rect.right_center() - Vec2::new(20.0, 6.0),
             Vec2::splat(24.0),
         );
+        if open {
+            let on = view.settings.focus.as_ref() == Some(id);
+            let at = button.translate(Vec2::new(-24.0, 0.0));
+            let place = ui.scope_id().with(("focus", id));
+            if focus_mark(ui, at, place, on, lang).clicked() {
+                self.shared.lock().settings.toggle_focus(id);
+                wake(ui.ctx());
+            }
+        }
         let place = ui.scope_id().with(("tree", id));
         let linked = view.rules.linked(quest.quest);
         if linked && tree_button(ui, button, place, lang).clicked() {

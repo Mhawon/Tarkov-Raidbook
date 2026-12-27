@@ -32,6 +32,10 @@ const LEVEL: [f32; 4] = [2322.0, 78.0, 41.0, 32.0];
 const HEADER: [f32; 4] = [0.0, 0.0, 2560.0, 120.0];
 /// Noms des quêtes de l'onglet, sans la dernière ligne, assombrie par le bas de l'écran.
 const NAMES: [f32; 4] = [346.0, 186.0, 670.0, 1150.0];
+/// Début des noms dans cette colonne. Le texte d'une quête dépliée commence ailleurs.
+const INDENT: std::ops::RangeInclusive<f32> = 8.0..=24.0;
+/// Cellule « Statut », teintée sur une ligne de quête : gauche et largeur.
+const STATUS: [f32; 2] = [1226.0, 180.0];
 
 /// Page du jeu reconnue.
 #[derive(Debug, Clone, PartialEq)]
@@ -233,15 +237,37 @@ fn quest_tab(reader: &Reader, image: &Image, frame: Frame) -> bool {
     quests && !other
 }
 
-/// Ajoute les quêtes acceptées visibles dans l'onglet.
-fn accepted(reader: &Reader, names: &Image, data: &Dataset, reading: &mut Reading) {
+/// Teinte nette, contrairement au gris du texte déplié et de son fond.
+fn tinted(back: [u8; 3]) -> bool {
+    let (low, high) = (back.iter().min(), back.iter().max());
+    high.zip(low).is_some_and(|(high, low)| high - low >= 12)
+}
+
+/// Ajoute les quêtes acceptées visibles dans l'onglet. Une quête dépliée montre aussi sa
+/// description, ses objectifs et les quêtes liées : ce ne sont pas des quêtes acceptées.
+fn accepted(
+    reader: &Reader,
+    image: &Image,
+    names: &Image,
+    frame: Frame,
+    data: &Dataset,
+    reading: &mut Reading,
+) {
     for line in reader.read_lines(names).unwrap_or_default() {
+        if !INDENT.contains(&(line.x as f32 / frame.scale)) {
+            continue;
+        }
         // Coupée par le bord : elle sera lue entière en défilant.
         if line.y <= 2 || line.y + line.height + 2 >= names.height {
             continue;
         }
         let found = named_quests(&data.game.quests, &line.text);
-        reading.accept(&found, &line.text);
+        // Un nom inconnu n'est cru que sur une vraie ligne du tableau.
+        let middle = NAMES[1] + (line.y as f32 + line.height as f32 / 2.0) / frame.scale;
+        let status = [STATUS[0], middle - 6.0, STATUS[1], 12.0];
+        if !found.is_empty() || tinted(frame.cut(image, status).back()) {
+            reading.accept(&found, &line.text);
+        }
     }
 }
 
@@ -287,7 +313,7 @@ fn read(
         let names = print(&part);
         if names != memory.names {
             memory.names = names;
-            accepted(reader, &part, data, reading);
+            accepted(reader, image, &part, frame, data, reading);
         }
         return Some(Page::Quests);
     }
@@ -451,6 +477,7 @@ mod tests {
             println!("  prises {:?}", names(&result.taken));
             println!("  déduites {:?}", names(&result.deduced));
             println!("  à vérifier {:?}", names(&result.doubtful));
+            println!("  acceptées {}", reading.accepted());
             println!("  hors catalogue {:?}", result.unknown);
         }
     }

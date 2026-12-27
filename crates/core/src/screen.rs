@@ -10,21 +10,25 @@ use crate::extracts::{mistakes, simplify};
 use crate::game::{GameData, Quest};
 use crate::profile::{MAX_LEVEL, Profile, QuestState, Rules};
 
-/// État d'une quête d'après le fond de sa ligne : bleu si elle est terminée, orange sinon.
+/// État d'une quête d'après le fond de sa ligne : bleu si elle est terminée, orange si elle est en
+/// cours, rouge si elle ne peut pas encore être prise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Done,
     Current,
+    Locked,
 }
 
 /// D'après la teinte seule : la luminosité change au survol. Gris et noir ne disent rien.
 pub fn row(back: [u8; 3]) -> Option<Row> {
-    let [red, _, blue] = back.map(i32::from);
+    let [red, green, blue] = back.map(i32::from);
     let most = red.max(blue);
     if most < 16 || (red - blue).abs() * 10 < most * 3 {
         None
     } else if blue > red {
         Some(Row::Done)
+    } else if (green - blue) * 3 < red - blue {
+        Some(Row::Locked)
     } else {
         Some(Row::Current)
     }
@@ -44,6 +48,8 @@ pub struct Reading {
     pub traders: BTreeMap<String, Standing>,
     /// Lignes vues, sous chaque état. Une même ligne est lue plusieurs fois pendant le défilement.
     quests: BTreeMap<String, [u32; 2]>,
+    /// Verrouillées dans le jeu.
+    locked: BTreeSet<String>,
     /// Quêtes du même nom, impossibles à distinguer.
     twins: BTreeSet<String>,
     /// Reconnues, quel que soit leur état.
@@ -60,6 +66,9 @@ impl Reading {
     pub fn add(&mut self, found: &[&Quest], row: Option<Row>) {
         self.seen.extend(found.iter().map(|q| q.id.clone()));
         match (found, row) {
+            ([quest], Some(Row::Locked)) => {
+                self.locked.insert(quest.id.clone());
+            }
             ([quest], Some(row)) => {
                 self.quests.entry(quest.id.clone()).or_default()[row as usize] += 1;
             }
@@ -220,6 +229,17 @@ impl Reading {
                 && !self.accepted.iter().any(tab)
         });
         let missing = missing.cloned().collect();
+        // Une quête échouée peut avoir la même couleur.
+        let begun = |id: &&String| {
+            !read.contains(id)
+                && matches!(
+                    profile.state(id),
+                    Some(QuestState::Taken | QuestState::Done)
+                )
+        };
+        let locked = self.locked.iter().filter(begun).cloned().collect();
+        let accepted = self.accepted.iter().flatten();
+        let seen = self.seen.iter().chain(accepted).cloned().collect();
         ScreenImport {
             profile,
             done,
@@ -228,6 +248,9 @@ impl Reading {
             doubtful,
             missing,
             unknown: self.unknown.clone(),
+            locked,
+            seen,
+            tab_read: !self.accepted.is_empty(),
         }
     }
 }
@@ -246,6 +269,12 @@ pub struct ScreenImport {
     pub missing: Vec<String>,
     /// Noms lus dans cet onglet et absents du catalogue.
     pub unknown: Vec<String>,
+    /// Commencées dans le profil, verrouillées dans le jeu.
+    pub locked: Vec<String>,
+    /// Reconnues à l'écran, quel que soit leur état.
+    pub seen: BTreeSet<String>,
+    /// L'onglet « Quêtes » a été lu.
+    pub tab_read: bool,
 }
 
 /// Dernier nombre d'un nom (« Partie 2 ») : les quêtes d'une série ne diffèrent que par lui.
@@ -373,6 +402,9 @@ mod tests {
             assert_eq!(row(back), Some(Row::Done));
         }
         assert_eq!(row([32, 23, 9]), Some(Row::Current));
+        for back in [[36, 10, 9], [60, 18, 20], [30, 12, 8]] {
+            assert_eq!(row(back), Some(Row::Locked));
+        }
         for back in [[1, 2, 1], [34, 34, 28], [60, 60, 60]] {
             assert_eq!(row(back), None);
         }

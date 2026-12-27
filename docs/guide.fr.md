@@ -25,14 +25,17 @@ Le jeu doit être en mode **fenêtré sans bordure** : en plein écran exclusif,
 
 ## Profil
 
-Au premier lancement, le setup tient en quatre étapes :
+Au premier lancement, le setup tient en trois étapes :
 
 1. **Mode de jeu** : PvP ou PvE. Chacun a son profil.
-2. **Méthode** : lire l'écran du jeu (recommandé : toutes les quêtes, niveau et réputation exacts), ou ses journaux (immédiat, mais incomplet si d'anciens journaux ont été effacés). TarkovTracker et le départ de zéro restent possibles.
-3. **Lecture** : ce qui est reconnu s'affiche au fur et à mesure.
-4. **Vérification** : niveau, faction, quêtes et marchands à relire. Rien n'est enregistré avant.
+2. **Lecture** : l'écran du jeu est lu, ce qui est reconnu s'affiche au fur et à mesure (voir « Lire les quêtes dans le jeu »).
+3. **Vérification** : niveau, faction, quêtes et marchands à relire. « À confirmer » réunit les quêtes pour lesquelles l'écran n'a pas suffi, chacune avec l'état le plus probable déjà choisi, d'après les journaux du jeu. Rien n'est enregistré avant la fin.
 
-« Personnage » permet de refaire la lecture à tout moment. En cas de désaccord, TarkovTracker l'emporte sur les journaux.
+« Personnage » permet de refaire la lecture à tout moment. L'écran l'emporte toujours ; les journaux, et TarkovTracker si un token est réglé, ne servent qu'à le vérifier.
+
+« Acceptées dans le jeu, pas encore dans la base de quêtes » : ces quêtes sont trop récentes pour tarkov.dev. Il n'y a rien à faire ; une fois ajoutées à la base, une nouvelle lecture les reprendra.
+
+**Wipe ou prestige** : le jeu ne l'écrit pas dans ses journaux. L'outil le déduit quand des quêtes déjà terminées sont reprises, ou quand le niveau lu à l'écran est plus bas qu'avant. Pendant l'utilisation, un bandeau propose alors de refaire le profil. À la vérification, seul ce qui suit la date trouvée compte ; « Tout garder » annule ce choix. Rien n'est effacé sans accord, et l'ancien profil est gardé en copie.
 
 - « Personnage » règle ensuite le niveau, la faction, et le niveau et la réputation de chaque marchand.
 - Le dossier d'une quête réunit objectifs, aperçu de la carte, objets à emmener, récompenses et images du wiki.
@@ -41,15 +44,15 @@ Au premier lancement, le setup tient en quatre étapes :
 - En haut, les marchands avec leur niveau, leur réputation et le nombre de quêtes prises ; un clic filtre la liste : **prises**, **disponibles**, **verrouillées**, **terminées**. « À confirmer » : la quête dépend d'une condition absente des données publiques.
 - Dans le jeu, les quêtes d'un marchand s'ouvrent par petits groupes : il faut en finir plusieurs de son niveau actuel, ou atteindre le niveau suivant. L'outil fait ce compte d'après le profil.
 - Le niveau d'un marchand se calcule d'après sa réputation et le niveau du joueur. La réputation augmente avec chaque quête rendue et reste « estimée » tant qu'elle n'est pas corrigée avec la valeur du jeu. Le gain des dernières 24 heures est affiché.
-- L'œil d'une quête ou d'un marchand les masque de la carte.
+- L'œil d'une quête ou d'un marchand les masque de la carte. Le viseur d'une quête fait l'inverse : la carte ne montre plus qu'elle.
 - Dans une quête : « Prise », « Pas prise », « Échouée », « Rouvrir », et ce qui manque pour la prendre. « Prise » marque aussi ses prérequis.
 - Un profil par mode de jeu, dans `%LOCALAPPDATA%\TarkovRaidbook\profiles`, avec 14 copies de secours journalières et une avant chaque import.
 
 ## Lire les quêtes dans le jeu
 
-Dans le setup, « Lire l'écran du jeu », ou plus tard « Relire les quêtes à l'écran » dans « Personnage », relève le niveau, les réputations, les niveaux des marchands et l'état des quêtes :
+L'étape « Lecture » du setup, ou plus tard « Relire les quêtes à l'écran » dans « Personnage », relève le niveau, les réputations, les niveaux des marchands et l'état des quêtes :
 
-1. Lancer la lecture, puis ouvrir « Marchands » dans le jeu, onglet « Quêtes », avec « Voir complétées » coché.
+1. Lancer la lecture, puis ouvrir « Marchands » dans le jeu, onglet « Quêtes », avec « Voir complétées » coché et « Voir verrouillées » décoché. Les quêtes verrouillées, en rouge, sont ignorées si elles sont affichées, mais elles allongent la liste.
 2. Faire défiler lentement la liste de chaque marchand. Un petit panneau compte les quêtes lues.
 3. Ouvrir ensuite « Personnage » dans le jeu, onglet « Quêtes », « Annexes », et faire défiler toute la liste. Elle contient toutes les quêtes acceptées, y compris celles du conducteur du BTR et de Lightkeeper, qui n'ont pas de page chez les marchands.
 4. Revenir à l'outil et choisir « Vérifier ». Rien n'est enregistré avant la fin de cette dernière étape, et l'ancien profil est gardé en copie.
@@ -66,6 +69,7 @@ L'écran n'est lu que pendant cette lecture, hors partie, et si le jeu est au pr
 - Barre du haut : la carte, « Affichage » (plan ou satellite, quêtes montrées, calques, opacité), « Tableau de bord », « Verrouiller », ⟳, ⚙ et la croix. Quand la fenêtre est étroite, les libellés deviennent des symboles.
 - Une quête à plusieurs endroits a un numéro et un nom court par endroit, sur la carte comme dans la liste. Les points d'un même objectif ont le même numéro. Zoomer fait apparaître les noms qui manquent de place.
 - Masquer des quêtes : dans le tableau de bord, l'œil à côté du nom d'un marchand masque ou montre toutes les siennes ; celui d'une quête ne masque qu'elle. Une quête masquée n'est plus sur la carte ni dans les objets à emmener. Masquée seule, elle reste estompée dans la liste de la carte, où son œil barré la réaffiche.
+- N'en montrer qu'une : le viseur à côté de son nom, sur la carte ou dans le tableau de bord. Ses points et ses objets restent seuls ; un second clic, ou « Montrer toutes les quêtes », remet les autres. Elles reviennent aussi quand la quête est terminée.
 - ⟳ resynchronise : progression TarkovTracker, carte de la partie et extractions.
 - En bas à droite, deux tiroirs : les boss de la carte avec leur chance d'apparition (selon le mode PvP ou PvE, et de jour ou de nuit quand elle change ; un clic sur un boss montre ou cache ses lieux d'apparition, cachés par défaut : portrait et chance de le trouver dans chaque zone, points connus et rayon qui les contient), et un interrupteur par type de marqueur (sorties PMC, Scav, communes, transits, boss…).
 - En bas à gauche, un bouton par type de conteneur (caches, sacs, caisses d'armes, coffres…), tous éteints au départ. Survoler une cache montre sa photo du wiki, un clic l'ouvre dans une petite fenêtre, sur Douanes, Phare, Littoral, Rues et Bois ; quelques caches de Douanes, trop proches les unes des autres pour être sûr, n'en ont pas.
@@ -131,7 +135,7 @@ La carte s'ouvre sur le bon lieu dès que le jeu commence à la charger. L'outil
 
 ## TarkovTracker (facultatif)
 
-Un token sert à importer la progression du site, puis à y recopier les quêtes et objectifs changés dans l'outil. Le site n'est pas relu ensuite : un changement fait là-bas demande un nouvel import. Le niveau du joueur et les marchands ne sont pas envoyés.
+Un token sert à vérifier la lecture de l'écran avec la progression du site, puis à y recopier les quêtes et objectifs changés dans l'outil. Le site n'est pas relu ensuite : un changement fait là-bas demande une nouvelle lecture. Le niveau du joueur et les marchands ne sont pas envoyés.
 
 Dans les réglages de tarkovtracker.org, créer un token avec le droit de lecture (GP), et d'écriture (WP) pour l'envoi. Le coller dans les réglages. Il y a un token par mode de jeu.
 

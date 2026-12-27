@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use tmo_core::{
     Boss, Carried, Container, Dataset, ExitPage, Filter, GameMap, INSIDE, Kind, Lang, Loot,
-    MapConfig, Marker, Need, NeedKind, Objective, Place, Point, Pos, Profile, QuestState,
+    MapConfig, Marker, Need, NeedKind, Objective, Place, Point, Pos, Profile, Quest, QuestState,
     QuestView, Rect, Rules, Spawn, Status, WikiImage, exit_page, exit_twin, now, on_map, same_spot,
     short_text, to_carry,
 };
@@ -406,6 +406,16 @@ struct MapFrame<'a> {
     exit_scan: ExitScan,
 }
 
+impl<'a> MapFrame<'a> {
+    /// La quête à montrer seule, tant qu'elle est à faire : rendue, elle rend la carte aux autres.
+    fn focus(&self) -> Option<&'a Quest> {
+        let rules = self.rules?;
+        let quest = rules.quest(self.settings.focus.as_deref()?)?;
+        let open = matches!(rules.status(quest), Status::Taken | Status::Available);
+        open.then_some(quest)
+    }
+}
+
 impl MapFrame<'_> {
     fn lang(&self) -> Lang {
         self.settings.lang
@@ -648,10 +658,12 @@ impl MapFrame<'_> {
         }
         let Some(rules) = self.rules else { return };
         let mut quests = on_map(&data.game, rules, &game.id, self.filter());
-        // Demandée depuis le tableau de bord : montrée même si le filtre l'écarte.
-        if let Some(id) = &map.selected
-            && quests.iter().all(|v| v.quest.id != *id)
-        {
+        // Demandées depuis le tableau de bord : montrées même si le filtre les écarte.
+        let focus = self.focus().map(|q| q.id.clone());
+        for id in map.selected.iter().chain(&focus) {
+            if quests.iter().any(|v| v.quest.id == *id) {
+                continue;
+            }
             let mut all = on_map(&data.game, rules, &game.id, Filter::All);
             all.retain(|v| v.quest.id == *id);
             quests.extend(all);
@@ -1221,7 +1233,10 @@ impl MapFrame<'_> {
     ) -> Vec<&'d Objective> {
         let quest = view.quest;
         let wanted = matches!(view.status, Status::Taken | Status::Available)
-            && !self.settings.quest_hidden(&quest.id, &quest.trader);
+            && match self.focus() {
+                Some(focus) => focus.id == quest.id,
+                None => !self.settings.quest_hidden(&quest.id, &quest.trader),
+            };
         let pending = self.settings.pending(self.settings.mode);
         if (selected != Some(view.quest.id.as_str()) && !wanted)
             || pending.quests.contains(&view.quest.id)
@@ -1273,6 +1288,7 @@ impl MapFrame<'_> {
                         let close = cross(ui);
                         let hint = tr(lang, "Revenir à la liste", "Back to the list");
                         let hidden = self.card().hide_button(ui, view.quest);
+                        self.card().focus_button(ui, view.quest);
                         if close.on_hover_text(hint).clicked() || hidden {
                             map.selected = None;
                         }
@@ -1316,9 +1332,15 @@ impl MapFrame<'_> {
     /// estompées, avec l'œil qui les remet ; celles d'un marchand masqué n'y sont pas.
     fn quest_names(&mut self, ui: &mut egui::Ui, map: &mut MapUi, all: &[QuestView], height: f32) {
         let lang = self.lang();
-        let listed = |v: &&QuestView| !self.settings.trader_hidden(&v.quest.trader);
+        let focus = self.focus();
+        let listed = |v: &&QuestView| match focus {
+            Some(focus) => v.quest.id == focus.id,
+            None => !self.settings.trader_hidden(&v.quest.trader),
+        };
         let quests: Vec<_> = all.iter().filter(listed).collect();
-        let hidden = |v: &QuestView| self.settings.quest_hidden(&v.quest.id, &v.quest.trader);
+        let hidden = |v: &QuestView| {
+            focus.is_none() && self.settings.quest_hidden(&v.quest.id, &v.quest.trader)
+        };
         let shown = quests.iter().filter(|v| !hidden(v)).count();
         let frame = theme::glass_frame();
         frame.show(ui, |ui| {
@@ -1333,10 +1355,26 @@ impl MapFrame<'_> {
                     self.settings.panel = !open;
                 }
             });
+            if let Some(focus) = focus.filter(|_| open) {
+                if quests.is_empty() {
+                    let text = tr(
+                        lang,
+                        "rien à faire sur cette carte",
+                        "nothing to do on this map",
+                    );
+                    let text = format!("{} : {text}", focus.name);
+                    ui.label(RichText::new(text).size(12.5).color(GREY));
+                }
+                let text = tr(lang, "Montrer toutes les quêtes", "Show all quests");
+                if ui.button(RichText::new(text).size(12.5)).clicked() {
+                    self.shared.lock().settings.focus = None;
+                    self.card().changed();
+                }
+            }
             if !open || quests.is_empty() {
                 return;
             }
-            if self.filter() != self.settings.filter {
+            if focus.is_none() && self.filter() != self.settings.filter {
                 let text = tr(
                     lang,
                     "Aucune quête prise connue : les quêtes disponibles sont affichées.",
@@ -1352,7 +1390,11 @@ impl MapFrame<'_> {
                         ui.horizontal(|ui| {
                             trader_icon(ui, &mut map.tiles, &view.quest.trader);
                             let quest = view.quest;
-                            let hidden = self.settings.quest_hidden(&quest.id, &quest.trader);
+                            let hidden = focus.is_none()
+                                && self.settings.quest_hidden(&quest.id, &quest.trader);
+                            if !hidden {
+                                self.card().focus_button(ui, quest);
+                            }
                             if hidden {
                                 self.card().hide_button(ui, quest);
                             }

@@ -325,7 +325,11 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         changed |= session.resync(shared);
         changed |= session.show_map(shared);
         for (mode, event) in std::mem::take(&mut session.events) {
-            shared.lock().history[rank(mode)].push(event);
+            let history = &mut shared.lock().history[rank(mode)];
+            // L'historique a pu lire cette session avant.
+            if !history.contains(&event) {
+                history.push(event);
+            }
         }
         changed |= take_history(shared, &mut unsent);
         send_quests(shared, &mut unsent);

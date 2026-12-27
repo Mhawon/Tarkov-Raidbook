@@ -345,7 +345,7 @@ impl Card<'_> {
     }
 
     /// Les deux fenêtres montrent la même progression.
-    fn changed(&self) {
+    pub fn changed(&self) {
         wake(self.ctx);
     }
 
@@ -972,6 +972,18 @@ impl Card<'_> {
         }
     }
 
+    /// Viseur : la carte ne montre plus que cette quête, ou de nouveau toutes.
+    pub fn focus_button(&self, ui: &mut egui::Ui, quest: &Quest) {
+        let lang = self.lang();
+        let on = self.settings.focus.as_deref() == Some(quest.id.as_str());
+        let (rect, _) = ui.allocate_exact_size(EYE, Sense::hover());
+        let id = ui.scope_id().with(("focus", &quest.id));
+        if focus_mark(ui, rect, id, on, lang).clicked() {
+            self.shared.lock().settings.toggle_focus(&quest.id);
+            self.changed();
+        }
+    }
+
     /// Œil qui masque une quête de la carte, ou l'y remet. Vrai si elle vient d'être masquée.
     pub fn hide_button(&self, ui: &mut egui::Ui, quest: &Quest) -> bool {
         let lang = self.lang();
@@ -1074,6 +1086,47 @@ pub fn wiki_preview(
                 ui.add(egui::Label::new(text).extend());
             });
         });
+}
+
+/// Viseur, doré quand la quête est la seule montrée.
+pub fn focus_mark(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    id: egui::Id,
+    on: bool,
+    lang: Lang,
+) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    let color = match (on, response.hovered()) {
+        (true, _) => theme::GOLD,
+        (_, true) => Color32::WHITE,
+        _ => Color32::from_gray(110),
+    };
+    let stroke = Stroke::new(1.3, color);
+    let (painter, middle) = (ui.painter(), rect.center());
+    painter.circle_stroke(middle, 4.5, stroke);
+    for side in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+        painter.line_segment([middle + side * 3.0, middle + side * 7.5], stroke);
+    }
+    if on {
+        painter.circle_filled(middle, 1.6, color);
+    }
+    let hint = if on {
+        tr(
+            lang,
+            "Montrer de nouveau toutes les quêtes",
+            "Show all quests again",
+        )
+    } else {
+        tr(
+            lang,
+            "Ne montrer que cette quête sur la carte",
+            "Show only this quest on the map",
+        )
+    };
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint)
 }
 
 /// Œil, barré si la quête est masquée.

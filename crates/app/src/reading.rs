@@ -5,10 +5,10 @@ use eframe::egui::{
     self, Align, Align2, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
     ViewportBuilder, ViewportId,
 };
-use tmo_core::{Dataset, Lang, Profile};
+use tmo_core::{Dataset, Lang};
 
 use crate::dashboard::signed;
-use crate::quest_card::{Mark, paint_trader};
+use crate::quest_card::paint_trader;
 use crate::setup::panel;
 use crate::state::Shared;
 use crate::text::{tr, trader_name};
@@ -21,16 +21,6 @@ const HUD_SIZE: Vec2 = Vec2::new(400.0, 64.0);
 
 fn hud_id() -> ViewportId {
     ViewportId::from_hash_of("reading")
-}
-
-/// Quêtes d'un marchand reconnues, sur celles du catalogue.
-fn counts(session: &Session, data: &Dataset, profile: &Profile, id: &str) -> (usize, usize) {
-    let faction = profile.faction.as_deref();
-    let quests = data.game.quests.iter();
-    let all = quests
-        .filter(|q| q.trader == id && q.suits(faction))
-        .count();
-    (session.reading.count(&data.game, id), all)
 }
 
 /// Marchands sans page de quêtes dans le jeu : Lightkeeper et le conducteur du BTR.
@@ -51,13 +41,12 @@ fn expected(data: &Dataset, session: &Session) -> Vec<String> {
 
 /// Étape « Lecture » du setup : quoi ouvrir dans le jeu, et ce qui a déjà été reconnu.
 pub fn progress(ui: &mut egui::Ui, shared: &Shared, lang: Lang, tiles: &mut Tiles) {
-    let (session, data, error, profile, raid) = {
+    let (session, data, error, raid) = {
         let state = shared.lock();
         (
             state.session.clone(),
             state.data.clone(),
             state.data_error.clone(),
-            state.profile().clone(),
             state.raid.is_some(),
         )
     };
@@ -80,9 +69,9 @@ pub fn progress(ui: &mut egui::Ui, shared: &Shared, lang: Lang, tiles: &mut Tile
     let traders = expected(&data, &session);
     let all: Vec<_> = traders
         .iter()
-        .map(|id| (id, counts(&session, &data, &profile, id)))
+        .map(|id| (id, session.reading.count(&data.game, id)))
         .collect();
-    let started = all.iter().filter(|(_, (seen, _))| *seen > 0).count();
+    let started = all.iter().filter(|(_, seen)| *seen > 0).count();
     let state = match lang {
         Lang::Fr => format!("{started} marchands lus sur {}", all.len()),
         Lang::En => format!("{started} of {} traders read", all.len()),
@@ -95,8 +84,8 @@ pub fn progress(ui: &mut egui::Ui, shared: &Shared, lang: Lang, tiles: &mut Tile
         &[
             tr(
                 lang,
-                "Ouvrir l'onglet « Quêtes » d'un marchand et cocher « Voir complétées ».",
-                "Open a trader's “Tasks” tab and tick “Show completed”.",
+                "Ouvrir l'onglet « Quêtes » d'un marchand, cocher « Voir complétées » et décocher « Voir verrouillées ».",
+                "Open a trader's “Tasks” tab, tick “Show completed” and untick “Show locked”.",
             ),
             tr(
                 lang,
@@ -199,18 +188,17 @@ fn page(
     });
 }
 
-/// Un marchand : portrait, niveau et réputation lus, part de ses quêtes vues.
+/// Un marchand : portrait, niveau et réputation lus, nombre de ses quêtes vues.
 fn trader(
     ui: &mut egui::Ui,
     lang: Lang,
     session: &Session,
     id: &str,
-    (seen, all): (usize, usize),
+    seen: usize,
     width: f32,
     tiles: &mut Tiles,
 ) {
     const HEIGHT: f32 = 64.0;
-    const PARTS: usize = 12;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::hover());
     let current = matches!(&session.current, Some(Page::Trader(t)) if t == id);
     let standing = session.reading.traders.get(id);
@@ -229,7 +217,6 @@ fn trader(
         painter.rect_filled(picture, 0.0, egui::Color32::from_black_alpha(120));
     }
     let left = picture.right() + 10.0;
-    let right = rect.right() - 10.0;
     let ink = if seen > 0 || current {
         theme::BRIGHT
     } else {
@@ -249,23 +236,17 @@ fn trader(
     let font = egui::FontId::proportional(12.5);
     let text = known.join("  ");
     painter.text(line, Align2::LEFT_TOP, text, font.clone(), theme::BONE);
-    let line = Pos2::new(right, rect.top() + 28.0);
-    let text = format!("{seen}/{all}");
-    painter.text(line, Align2::RIGHT_TOP, text, font, theme::MUTED);
-    // Le moindre début se voit ; plein seulement si tout est lu.
-    let full = (seen * PARTS).div_ceil(all.max(1)).min(PARTS);
-    let full = if seen < all {
-        full.min(PARTS - 1)
-    } else {
-        full
+    // Pas de total : les quêtes verrouillées sont cachées dans le jeu.
+    let text = match (seen, lang) {
+        (0, _) => tr(lang, "pas encore lu", "not read yet").to_owned(),
+        (1, Lang::Fr) => "1 quête lue".to_owned(),
+        (1, Lang::En) => "1 quest read".to_owned(),
+        (n, Lang::Fr) => format!("{n} quêtes lues"),
+        (n, Lang::En) => format!("{n} quests read"),
     };
-    let mark = |i| if i < full { Mark::Done } else { Mark::Todo };
-    let parts: Vec<_> = (0..PARTS).map(mark).collect();
-    let bar = Rect::from_min_max(
-        Pos2::new(left, rect.bottom() - 16.0),
-        Pos2::new(right, rect.bottom() - 7.0),
-    );
-    theme::segments(painter, bar, &parts);
+    let ink = if seen > 0 { theme::GREEN } else { theme::MUTED };
+    let line = Pos2::new(left, rect.top() + 44.0);
+    painter.text(line, Align2::LEFT_TOP, text, font, ink);
 }
 
 /// Place du petit panneau, en bas à droite de la page, là où rien n'est lu.

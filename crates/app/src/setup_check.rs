@@ -1,52 +1,63 @@
 //! Dernière étape du setup : ce qui sera enregistré, à corriger au besoin.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use eframe::egui::{self, Align2, RichText, Sense, Vec2};
 use tmo_core::{
-    Dataset, Import, Lang, MAX_LEVEL, Profile, Progress, QuestEvent, QuestState, Rules,
-    ScreenImport, TraderRecord, date, import, now,
+    Dataset, Doubt, Lang, MAX_LEVEL, Profile, QuestState, Question, Reset, ScreenImport,
+    TraderRecord, date, hints, last_reset, now,
 };
 
 use crate::dashboard::signed;
 use crate::dossier::portrait;
-use crate::quest_card::{paint_trader, reason_text};
-use crate::setup::{Method, Setup, figures, game_folder, panel, title};
+use crate::quest_card::paint_trader;
+use crate::setup::{Setup, figures, game_folder, panel, title, wait};
 use crate::state::{Page, Shared, rank};
 use crate::text::{tr, trader_name};
 use crate::theme::{self, BONE, BRIGHT, GOLD, GREEN, MUTED};
 use crate::tiles::Tiles;
-use crate::widgets::{check, choice, roman, stepper};
+use crate::widgets::{choice, roman, stepper};
 
 /// Au-delà, une liste serait illisible.
 const MAX_NAMES: usize = 60;
 
-/// Import des journaux et du site, recalculé seulement quand ses sources changent.
-#[derive(Clone)]
-pub struct Preview {
-    profile: Arc<Profile>,
-    site: Option<Arc<Progress>>,
-    events: usize,
-    choices: (bool, Option<String>),
+/// Au-delà, une série de questions est repliée.
+const OPEN: usize = 6;
+
+struct Outcome {
     data: Arc<Dataset>,
-    result: Arc<Import>,
+    import: ScreenImport,
+    questions: Vec<Question>,
+    /// À enregistrer, réponses et corrections comprises.
+    profile: Profile,
+    /// Événements des journaux qui ont servi.
+    logs: usize,
+    /// L'ancien profil date d'avant la remise à zéro.
+    stale: bool,
 }
 
-/// Ce que donne la méthode choisie, avant les corrections à la main.
-enum Outcome {
-    Screen(Box<ScreenImport>),
-    Files(Arc<Import>),
-    Blank(Box<Profile>),
-}
-
-impl Outcome {
-    fn profile(&self) -> &Profile {
-        match self {
-            Self::Screen(import) => &import.profile,
-            Self::Files(import) => &import.profile,
-            Self::Blank(profile) => profile,
-        }
+fn doubt_text(lang: Lang, doubt: Doubt) -> &'static str {
+    match doubt {
+        Doubt::Unsure => tr(
+            lang,
+            "Vues à l'écran, état illisible",
+            "Seen on screen, state unreadable",
+        ),
+        Doubt::Missing => tr(
+            lang,
+            "En cours dans l'outil, plus dans l'onglet « Quêtes » du jeu",
+            "In progress in the tool, no longer in the game's “Tasks” tab",
+        ),
+        Doubt::Locked => tr(
+            lang,
+            "Commencées dans l'outil, verrouillées dans le jeu",
+            "Started in the tool, locked in the game",
+        ),
+        Doubt::Unseen => tr(
+            lang,
+            "Pas vues à l'écran, connues des journaux",
+            "Not seen on screen, known from the logs",
+        ),
     }
 }
 
@@ -60,94 +71,232 @@ impl Setup {
         base
     }
 
-    fn outcome(&mut self, shared: &Shared) -> Option<(Arc<Dataset>, Outcome)> {
-        let (data, profile, site, mut events, session) = {
-            let state = shared.lock();
-            (
-                state.data.clone()?,
-                state.profile().clone(),
-                state.site.clone().filter(|_| self.site),
-                match self.logs {
-                    true => state.history[rank(state.settings.mode)].clone(),
-                    false => Vec::new(),
-                },
-                state.session.clone(),
-            )
-        };
-        let outcome = match self.method {
-            Method::Blank => {
-                let mut fresh = self.base(&profile);
-                fresh.ready = true;
-                fresh.seen = now();
-                Outcome::Blank(Box::new(fresh))
-            }
-            Method::Screen => {
-                let base = self.base(&profile);
-                let import = session?.reading.apply(&base, &data.game, now());
-                Outcome::Screen(Box::new(import))
-            }
-            Method::Logs | Method::Site => {
-                // Les missions quotidiennes ne sont pas au catalogue.
-                let known: HashSet<_> = data.game.quests.iter().map(|q| q.id.as_str()).collect();
-                events.retain(|e| known.contains(e.id.as_str()));
-                let same = |a: &Option<Arc<Progress>>| match (a, &site) {
-                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                    (None, None) => true,
-                    _ => false,
-                };
-                let choices = (self.trust, self.faction.clone());
-                let fresh = |p: &Preview| {
-                    Arc::ptr_eq(&p.profile, &profile)
-                        && Arc::ptr_eq(&p.data, &data)
-                        && same(&p.site)
-                        && p.events == events.len()
-                        && p.choices == choices
-                };
-                if !self.preview.as_ref().is_some_and(fresh) {
-                    let base = self.base(&profile);
-                    let quests = &data.game.quests;
-                    let site_ref = site.as_deref();
-                    let mut result = import(&base, site_ref, &events, self.trust, quests, now());
-                    result.profile.estimate(&data.game);
-                    self.preview = Some(Preview {
-                        profile,
-                        site,
-                        events: events.len(),
-                        choices,
-                        data: data.clone(),
-                        result: Arc::new(result),
-                    });
-                }
-                Outcome::Files(self.preview.as_ref()?.result.clone())
-            }
-        };
-        Some((data, outcome))
+    /// Remise à zéro à prendre en compte : d'après le niveau lu à l'écran, plus bas que celui du
+    /// profil, si aucune quête reprise ne permet de la dater.
+    pub fn reset(&mut self, shared: &Shared) -> Option<Reset> {
+        let logged = self.logged_reset(shared);
+        let state = shared.lock();
+        let profile = state.profile();
+        let level = state.session.as_ref().and_then(|s| s.reading.level);
+        if !level.is_some_and(|level| level < profile.level) || !profile.retaken.is_empty() {
+            return logged;
+        }
+        let history = &state.history[rank(state.settings.mode)];
+        let last = history.iter().map(|e| e.at).chain([profile.seen]).max();
+        Some(Reset {
+            at: last.unwrap_or(0) + 1,
+            prestige: false,
+            level: true,
+        })
     }
 
-    /// Profil à enregistrer, corrections comprises.
-    fn corrected(&self, profile: &Profile, data: &Dataset) -> Profile {
-        let mut profile = profile.clone();
-        if let Some(level) = self.level.filter(|l| *l != profile.level) {
-            profile.set_level(level, &data.game);
+    /// Dernière remise à zéro (wipe ou prestige) visible dans les journaux de ce mode.
+    fn logged_reset(&mut self, shared: &Shared) -> Option<Reset> {
+        let (data, mode, events) = {
+            let state = shared.lock();
+            let mode = state.settings.mode;
+            let data = state.data.clone().filter(|_| state.history_read)?;
+            let events = &state.history[rank(mode)];
+            // La recherche relit tout : seulement quand il y a du nouveau.
+            if let Some((m, count, found)) = self.reset
+                && (m, count) == (mode, events.len())
+            {
+                return found;
+            }
+            (data, mode, events.clone())
+        };
+        let count = events.len();
+        let events = shared.lock().profile().with_retaken(&events);
+        let found = last_reset(&events, &data.game.quests);
+        self.reset = Some((mode, count, found));
+        found
+    }
+
+    /// Date à partir de laquelle les journaux comptent.
+    pub fn from(&self, reset: Option<Reset>) -> u64 {
+        reset.filter(|_| !self.whole).map_or(0, |r| r.at)
+    }
+
+    /// Dit ce qui a été trouvé, et laisse tout garder si c'est une erreur.
+    pub fn reset_choice(&mut self, ui: &mut egui::Ui, lang: Lang, reset: Option<Reset>) {
+        let Some(reset) = reset else { return };
+        let when = day(lang, reset.at);
+        let text = match (lang, reset.prestige) {
+            (Lang::Fr, _) if reset.level => {
+                "Niveau plus bas que dans l'outil : la progression a été remise à zéro.".into()
+            }
+            (Lang::En, _) if reset.level => {
+                "Level lower than in the tool: the progress was reset.".into()
+            }
+            (Lang::Fr, true) => format!("Prestige : progression repartie de zéro le {when}."),
+            (Lang::En, true) => format!("Prestige: progress restarted on {when}."),
+            (Lang::Fr, false) => format!("Progression remise à zéro détectée le {when}."),
+            (Lang::En, false) => format!("Progress reset detected on {when}."),
+        };
+        ui.add_space(8.0);
+        ui.label(RichText::new(text).color(GOLD));
+        let first = if reset.level {
+            tr(lang, "Écarter l'ancienne", "Drop the old one")
+        } else {
+            tr(lang, "Compter depuis cette date", "Count from this date")
+        };
+        let options = [
+            (false, first),
+            (true, tr(lang, "Tout garder", "Keep everything")),
+        ];
+        choice(ui, &mut self.whole, &options);
+    }
+
+    /// Ce que l'écran a donné, et les questions qui restent.
+    fn outcome(&mut self, shared: &Shared) -> Option<Outcome> {
+        let reset = self.reset(shared);
+        let from = self.from(reset);
+        let (profile, data, site, session, events) = {
+            let state = shared.lock();
+            let mode = state.settings.mode;
+            (
+                state.profile().clone(),
+                state.data.clone()?,
+                state.site.clone(),
+                state.session.clone()?,
+                state.history[rank(mode)].clone(),
+            )
+        };
+        let mut base = self.base(&profile);
+        // L'écran ne montre pas tout : ce qui date d'avant ne doit pas rester.
+        if let Some(reset) = reset.filter(|r| !self.whole && base.older_than(*r)) {
+            base = base.restart(reset);
         }
-        if self.faction.is_some() {
-            profile.faction.clone_from(&self.faction);
+        let import = session.reading.apply(&base, &data.game, now());
+        let hints = hints(&events, from, site.as_deref());
+        let mut questions = import.questions(&hints, &data.game);
+        for question in &mut questions {
+            if let Some(state) = self.answers.get(&question.id) {
+                question.state = *state;
+            }
         }
-        profile
+        let mut result = import.resolve(&questions, &data.game, now());
+        // Les marchands qui n'ont pas été lus.
+        result.estimate(&data.game);
+        if let Some(level) = self.level.filter(|l| *l != result.level) {
+            result.set_level(level, &data.game);
+        }
+        // Le jeu ne montre pas l'avancement des objectifs dans ces listes.
+        for (id, objective) in site.iter().flat_map(|site| &site.objectives) {
+            if objective.complete || objective.count > 0 {
+                let record = result.objectives.entry(id.clone()).or_default();
+                record.complete |= objective.complete;
+                record.count = record.count.max(objective.count);
+            }
+        }
+        Some(Outcome {
+            stale: reset.is_some_and(|r| profile.older_than(r)),
+            logs: events.iter().filter(|e| e.at >= from).count(),
+            data,
+            import,
+            questions,
+            profile: result,
+        })
+    }
+
+    /// Quêtes que l'écran laisse en suspens, avec la réponse proposée déjà choisie.
+    fn questions(&mut self, ui: &mut egui::Ui, lang: Lang, outcome: &Outcome) {
+        let all = &outcome.questions;
+        if all.is_empty() {
+            return;
+        }
+        panel(ui, |ui| {
+            let name = tr(lang, "À confirmer", "To confirm");
+            ui.label(theme::title(format!("{name} ({})", all.len()), 17.0));
+            let text = tr(
+                lang,
+                "L'écran n'a pas suffi pour ces quêtes. L'état le plus probable est déjà choisi : \
+                 le corriger s'il est différent dans le jeu.",
+                "The screen was not enough for these quests. The most likely state is already \
+                 chosen: correct it if the game says otherwise.",
+            );
+            ui.add(egui::Label::new(RichText::new(text).color(MUTED)).wrap());
+            for part in all.chunk_by(|a, b| a.doubt == b.doubt) {
+                let title = format!("{} ({})", doubt_text(lang, part[0].doubt), part.len());
+                ui.add_space(6.0);
+                let header = egui::CollapsingHeader::new(RichText::new(title).color(GOLD));
+                let header = header.id_salt(part[0].doubt as u8);
+                header.default_open(part.len() <= OPEN).show(ui, |ui| {
+                    if part[0].doubt == Doubt::Missing && part.len() > OPEN {
+                        let text = tr(
+                            lang,
+                            "La liste du jeu n'a sans doute pas défilé jusqu'en bas : « Retour » \
+                             reprend la lecture.",
+                            "The game's list was probably not scrolled to the end: “Back” resumes \
+                             reading.",
+                        );
+                        ui.add(egui::Label::new(RichText::new(text).color(BONE)).wrap());
+                    }
+                    for question in part {
+                        self.question(ui, lang, &outcome.data, question);
+                    }
+                });
+            }
+        });
+    }
+
+    fn question(&mut self, ui: &mut egui::Ui, lang: Lang, data: &Dataset, question: &Question) {
+        let Some(quest) = data.game.quest(&question.id) else {
+            return;
+        };
+        let states = [
+            (Some(QuestState::Taken), tr(lang, "En cours", "In progress")),
+            (Some(QuestState::Done), tr(lang, "Terminée", "Completed")),
+            (Some(QuestState::Failed), tr(lang, "Échouée", "Failed")),
+            (None, tr(lang, "Pas prise", "Not taken")),
+        ];
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let mut state = question.state;
+            ui.push_id(&question.id, |ui| {
+                if choice(ui, &mut state, &states) {
+                    self.answers.insert(question.id.clone(), state);
+                }
+            });
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(RichText::new(&quest.name).color(BONE));
+                let mut why = trader_name(lang, &quest.trader).to_owned();
+                if let Some(hint) = question.hint {
+                    let state = match hint.state {
+                        QuestState::Taken => tr(lang, "prise", "taken"),
+                        QuestState::Done => tr(lang, "terminée", "completed"),
+                        QuestState::Failed => tr(lang, "échouée", "failed"),
+                    };
+                    why += &match (hint.at, lang) {
+                        (Some(at), Lang::Fr) => {
+                            format!(" · {state} le {} d'après les journaux", day(lang, at))
+                        }
+                        (Some(at), Lang::En) => {
+                            format!(" · {state} on {} according to the logs", day(lang, at))
+                        }
+                        (None, Lang::Fr) => format!(" · {state} d'après TarkovTracker"),
+                        (None, Lang::En) => format!(" · {state} according to TarkovTracker"),
+                    };
+                }
+                ui.label(RichText::new(why).size(12.5).color(MUTED));
+            });
+        });
     }
 
     pub fn save(&mut self, shared: &Shared) {
-        let Some((data, outcome)) = self.outcome(shared) else {
+        let Some(outcome) = self.outcome(shared) else {
             return;
         };
-        let mut profile = self.corrected(outcome.profile(), &data);
-        let mode = shared.lock().settings.mode;
-        if matches!(outcome, Outcome::Files(_)) {
-            // Ce qui a été écarté ne doit pas revenir au prochain lancement.
+        let mut profile = outcome.profile;
+        let mode = {
             let state = shared.lock();
+            let mode = state.settings.mode;
+            // Ce qui a été écarté ne doit pas revenir au prochain lancement.
             let last = state.history[rank(mode)].iter().map(|e| e.at).max();
             profile.seen = profile.seen.max(last.unwrap_or(0));
-        }
+            mode
+        };
         shared.accept_import(mode, profile);
         let mut state = shared.lock();
         // Sans copie de secours possible, l'import est refusé : tout reste en place.
@@ -168,7 +317,7 @@ impl Setup {
                  “Character”.",
             ),
         );
-        let Some((data, outcome)) = self.outcome(shared) else {
+        let Some(outcome) = self.outcome(shared) else {
             let error = shared.lock().data_error.clone();
             match error {
                 Some(error) => ui.colored_label(GOLD, error),
@@ -176,8 +325,8 @@ impl Setup {
             };
             return;
         };
-        let profile = self.corrected(outcome.profile(), &data);
-        self.identity(ui, lang, &profile);
+        let (data, profile) = (&outcome.data, &outcome.profile);
+        self.identity(ui, lang, profile);
         panel(ui, |ui| {
             ui.label(theme::title(tr(lang, "Quêtes", "Quests"), 17.0));
             let count = |state| {
@@ -191,33 +340,50 @@ impl Setup {
                 count(QuestState::Done),
                 count(QuestState::Failed),
             );
-            match &outcome {
-                Outcome::Screen(import) => screen_lists(ui, shared, lang, &data, import),
-                Outcome::Files(import) => self.file_lists(ui, lang, &data, import),
-                Outcome::Blank(_) => {
-                    let text = tr(
-                        lang,
-                        "Seul ce qui arrivera dans le jeu à partir de maintenant sera suivi.",
-                        "Only what happens in the game from now on will be followed.",
-                    );
-                    ui.label(RichText::new(text).color(MUTED));
-                }
-            }
+            screen_lists(ui, lang, data, &outcome.import);
         });
-        traders(ui, lang, &data, &profile, tiles);
-        let journal = shared.lock().journal;
+        let reset = self.reset(shared);
+        if reset.is_some() && (outcome.stale || outcome.logs > 0) {
+            panel(ui, |ui| {
+                let name = tr(lang, "Remise à zéro", "Reset");
+                ui.label(theme::title(name, 17.0));
+                self.reset_choice(ui, lang, reset);
+            });
+        }
+        self.questions(ui, lang, &outcome);
+        self.logs(ui, shared, lang, &outcome);
+        traders(ui, lang, data, profile, tiles);
+    }
+
+    /// Les journaux complètent l'écran, puis tiennent le profil à jour.
+    fn logs(&self, ui: &mut egui::Ui, shared: &Shared, lang: Lang, outcome: &Outcome) {
+        let (journal, read) = {
+            let state = shared.lock();
+            (state.journal, state.history_read)
+        };
         panel(ui, |ui| {
-            let name = tr(lang, "Suivi automatique", "Automatic tracking");
+            let name = tr(lang, "Journaux du jeu", "Game logs");
             ui.label(theme::title(name, 17.0));
             if journal == Some(false) {
                 game_folder(ui, shared, lang);
                 return;
             }
-            let text = tr(
-                lang,
-                "Journaux du jeu trouvés : les quêtes prises, rendues ou échouées seront reportées.",
-                "Game logs found: quests taken, completed or failed will be followed.",
-            );
+            if !read {
+                wait(ui, tr(lang, "Lecture en cours…", "Reading…"));
+                return;
+            }
+            let text = match lang {
+                Lang::Fr => format!(
+                    "{} changements de quête relus pour vérifier l'écran. La suite est suivie \
+                     toute seule.",
+                    outcome.logs
+                ),
+                Lang::En => format!(
+                    "{} quest changes read to check the screen. What comes next is followed \
+                     automatically.",
+                    outcome.logs
+                ),
+            };
             ui.label(RichText::new(text).color(GREEN));
         });
     }
@@ -247,74 +413,9 @@ impl Setup {
             });
         });
     }
-
-    fn file_lists(&mut self, ui: &mut egui::Ui, lang: Lang, data: &Dataset, import: &Import) {
-        if import.deduced > 0 {
-            let text = match lang {
-                Lang::Fr => format!("dont {} déduites des prérequis", import.deduced),
-                Lang::En => format!("including {} deduced from prerequisites", import.deduced),
-            };
-            ui.label(RichText::new(text).color(MUTED));
-        }
-        let rules = Rules::new(&data.game.quests, &import.profile, now());
-        let reasons = |id: &String| {
-            let quest = data.game.quest(id)?;
-            let reasons = rules.reasons(quest);
-            let reasons = reasons.iter().map(|r| reason_text(lang, &rules, r));
-            let reasons: Vec<_> = reasons.collect();
-            (!reasons.is_empty()).then(|| reasons.join(", "))
-        };
-        let quests = |ids: &[String]| -> Vec<String> {
-            let line = |id| match reasons(id) {
-                Some(why) => format!("{} · {why}", rules.name(id)),
-                None => rules.name(id).to_owned(),
-            };
-            ids.iter().map(line).collect()
-        };
-        let text = tr(
-            lang,
-            "Disponibles pour le site, pas ici",
-            "Available for the site, not here",
-        );
-        list(ui, text, MUTED, &quests(&import.only_site));
-        let text = tr(
-            lang,
-            "Disponibles ici, pas pour le site",
-            "Available here, not for the site",
-        );
-        list(ui, text, MUTED, &quests(&import.only_here));
-        if import.doubtful.is_empty() {
-            return;
-        }
-        let id = |e: &QuestEvent| e.id.clone();
-        let doubtful: Vec<_> = import.doubtful.iter().map(id).collect();
-        let text = tr(
-            lang,
-            "Journaux et site en désaccord",
-            "Logs and site disagree",
-        );
-        list(ui, text, GOLD, &quests(&doubtful));
-        let text = tr(
-            lang,
-            "Croire les journaux pour ces quêtes",
-            "Trust the logs for these quests",
-        );
-        let hint = tr(
-            lang,
-            "Elles peuvent dater d'avant une remise à zéro de la progression.",
-            "They may be older than a progress reset.",
-        );
-        check(ui, &mut self.trust, text).on_hover_text(hint);
-    }
 }
 
-fn screen_lists(
-    ui: &mut egui::Ui,
-    shared: &Shared,
-    lang: Lang,
-    data: &Dataset,
-    import: &ScreenImport,
-) {
+fn screen_lists(ui: &mut egui::Ui, lang: Lang, data: &Dataset, import: &ScreenImport) {
     let quests = |ids: &[String]| -> Vec<String> {
         let found = ids.iter().filter_map(|id| data.game.quest(id));
         let line = |q: &tmo_core::Quest| format!("{} · {}", trader_name(lang, &q.trader), q.name);
@@ -335,26 +436,21 @@ fn screen_lists(
     ] {
         list(ui, &format!("{new} : {text}"), MUTED, &quests(ids));
     }
-    let text = tr(
-        lang,
-        "À vérifier à la main, laissées telles quelles",
-        "To check by hand, left as they are",
-    );
-    list(ui, text, GOLD, &quests(&import.doubtful));
-    let text = tr(
-        lang,
-        "En cours dans le profil, pas vues dans l'onglet « Quêtes »",
-        "In progress in the profile, not seen in the “Tasks” tab",
-    );
-    list(ui, text, GOLD, &quests(&import.missing));
-    let text = tr(
-        lang,
-        "Acceptées, mais absentes du catalogue",
-        "Accepted, but not in the catalogue",
-    );
-    list(ui, text, GOLD, &import.unknown);
-    let accepted = shared.lock().session.as_ref().map(|s| s.reading.accepted());
-    if accepted == Some(0) {
+    if !import.unknown.is_empty() {
+        let text = tr(
+            lang,
+            "Acceptées dans le jeu, pas encore dans la base de quêtes",
+            "Accepted in the game, not in the quest database yet",
+        );
+        list(ui, text, MUTED, &import.unknown);
+        let text = tr(
+            lang,
+            "Rien à faire pour celles-ci : la base tarkov.dev ne les connaît pas encore.",
+            "Nothing to do for these: the tarkov.dev database does not know them yet.",
+        );
+        ui.label(RichText::new(text).size(13.0).color(MUTED));
+    }
+    if !import.tab_read && import.unknown.is_empty() {
         let text = tr(
             lang,
             "L'onglet « Quêtes » du personnage n'a pas été lu : des quêtes en cours, comme celles \

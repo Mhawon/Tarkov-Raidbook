@@ -4,6 +4,7 @@ mod api;
 mod article;
 mod cache;
 mod chain;
+mod check;
 mod dataset;
 mod exits;
 mod extracts;
@@ -15,6 +16,7 @@ mod notice;
 mod points;
 mod profile;
 mod quests;
+mod reset;
 mod rules_table;
 mod screen;
 mod svg;
@@ -28,6 +30,7 @@ pub use api::{Client, Error, Fetched, Fetcher, GameMode, Lang};
 pub use article::{Article, Block, INSIDE, Span, article, door_images};
 pub use cache::Store;
 pub use chain::{Gains, Wanted, gains, gather};
+pub use check::{Doubt, Hint, Question, hints};
 pub use dataset::{Dataset, load, load_resource};
 pub use exits::{ExitPage, exit_page, exit_pages, exit_twin, short_exits};
 pub use extracts::listed_extracts;
@@ -43,10 +46,11 @@ pub use maps::{Extent, Label, Layer, MapConfig, Point, Rect};
 pub use notice::{finished_quests, finished_steps};
 pub use points::{numbers, same_spot, short_text};
 pub use profile::{
-    Condition, Gain, Import, MAX_LEVEL, ObjectiveRecord, Profile, QuestEvent, QuestRecord,
-    QuestState, Reason, Rules, Status, TraderRecord, import,
+    Condition, Gain, MAX_LEVEL, ObjectiveRecord, Profile, QuestEvent, QuestRecord, QuestState,
+    Reason, Rules, Status, TraderRecord,
 };
 pub use quests::{Carried, Filter, QuestView, on_map, to_carry, visited, whole};
+pub use reset::{Reset, last_reset};
 pub use rules_table::Quota;
 pub use screen::{Reading, Row, ScreenImport, Standing, named_quests, reputation, row, same_name};
 pub use svg::{Raster, SvgLayer};

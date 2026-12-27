@@ -100,6 +100,8 @@ pub struct Settings {
     /// Marchands (identifiants) dont les quêtes sont masquées, puis quêtes masquées une à une.
     pub hidden_traders: Vec<String>,
     pub hidden_quests: Vec<String>,
+    /// La seule quête à montrer sur la carte.
+    pub focus: Option<String>,
     pub quests: bool,
     pub labels: bool,
     /// Texte des extractions et des transits, puis de leurs repères au bord de la carte.
@@ -157,6 +159,7 @@ impl Default for Settings {
             filter: Filter::Taken,
             hidden_traders: Vec::new(),
             hidden_quests: Vec::new(),
+            focus: None,
             quests: true,
             exit_names: Names::Short,
             far_names: Names::Icon,
@@ -213,6 +216,11 @@ impl Settings {
 
     pub fn toggle_trader(&mut self, trader: &str) {
         flip(&mut self.hidden_traders, trader.to_owned());
+    }
+
+    /// Ne montre que cette quête, ou de nouveau toutes.
+    pub fn toggle_focus(&mut self, id: &str) {
+        self.focus = (self.focus.as_deref() != Some(id)).then(|| id.to_owned());
     }
 
     pub fn toggle_quest(&mut self, id: &str) {
@@ -310,6 +318,16 @@ mod tests {
         settings.toggle_boss("Tagilla");
         settings.toggle_boss("Killa");
         assert_eq!(settings.bosses, ["Tagilla"]);
+    }
+
+    #[test]
+    fn one_quest_at_a_time_has_the_focus() {
+        let mut settings = Settings::default();
+        settings.toggle_focus("a");
+        settings.toggle_focus("b");
+        assert_eq!(settings.focus.as_deref(), Some("b"));
+        settings.toggle_focus("b");
+        assert_eq!(settings.focus, None);
     }
 
     #[test]

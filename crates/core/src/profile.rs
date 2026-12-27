@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use crate::chain::gather;
 use crate::game::{GameData, Quest, Trader, TraderNeed};
 use crate::quests::QuestView;
-use crate::tracker::Progress;
 
 pub const MAX_LEVEL: u32 = 79;
 
@@ -93,6 +92,8 @@ pub struct Profile {
     /// Date du dernier événement pris dans les journaux : les précédents ne sont jamais rejoués,
     /// ils déferaient les corrections faites à la main.
     pub seen: u64,
+    /// Quêtes terminées puis reprises dans le jeu ces derniers jours, et quand.
+    pub retaken: Vec<(String, u64)>,
 }
 
 impl Default for Profile {
@@ -107,6 +108,7 @@ impl Default for Profile {
             gains: BTreeMap::new(),
             owned: BTreeMap::new(),
             seen: 0,
+            retaken: Vec::new(),
         }
     }
 }
@@ -144,6 +146,10 @@ impl Profile {
             self.seen = self.seen.max(event.at);
             let before = self.state(&event.id);
             if before != Some(event.state) {
+                let again = (before, event.state) == (Some(QuestState::Done), QuestState::Taken);
+                if again && game.quest(&event.id).is_some_and(|q| !q.restartable) {
+                    self.note_retaken(&event.id, event.at);
+                }
                 self.set_quest(&event.id, Some(event.state), event.at);
                 self.credit(&event.id, before, event.at, game);
                 changed.push(event.clone());
@@ -385,6 +391,10 @@ impl<'a> Rules<'a> {
         }
     }
 
+    pub fn quest(&self, id: &str) -> Option<&'a Quest> {
+        self.quests.get(id).copied()
+    }
+
     /// Nom d'une quête, ou son identifiant si elle n'est plus au catalogue.
     pub fn name<'s>(&'s self, id: &'s str) -> &'s str {
         self.quests.get(id).map_or(id, |q| &q.name)
@@ -585,188 +595,11 @@ impl<'a> Rules<'a> {
     }
 }
 
-/// Résultat d'un import, à montrer avant de l'accepter.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Import {
-    pub profile: Profile,
-    pub taken: usize,
-    pub done: usize,
-    pub failed: usize,
-    pub objectives: usize,
-    /// Quêtes déduites de celles qui sont prises.
-    pub deduced: usize,
-    /// Premier événement retenu des journaux.
-    pub since: Option<u64>,
-    /// Vu dans les journaux, mais pas d'accord avec le site : peut dater d'avant une remise à zéro.
-    pub doubtful: Vec<QuestEvent>,
-    /// Accessibles pour le site, pas selon nos règles ; puis l'inverse.
-    pub only_site: Vec<String>,
-    pub only_here: Vec<String>,
-}
-
-/// Une quête reprise après avoir été rendue : la progression a été remise à zéro entre les deux.
-fn since_reset<'e>(events: &'e [QuestEvent], quests: &HashMap<&str, &Quest>) -> &'e [QuestEvent] {
-    let mut done = HashSet::new();
-    let mut start = 0;
-    for (i, event) in events.iter().enumerate() {
-        let id = event.id.as_str();
-        match event.state {
-            QuestState::Done => {
-                done.insert(id);
-            }
-            QuestState::Taken if done.contains(id) && !quests[id].restartable => {
-                done.clear();
-                start = i;
-            }
-            _ => {}
-        }
-    }
-    &events[start..]
-}
-
-/// Réunit le profil actuel, le site et les journaux. Le site l'emporte sur les journaux, sauf si
-/// `trust_doubtful`.
-pub fn import(
-    old: &Profile,
-    site: Option<&Progress>,
-    events: &[QuestEvent],
-    trust_doubtful: bool,
-    quests: &[Quest],
-    now: u64,
-) -> Import {
-    let known: HashMap<&str, &Quest> = quests.iter().map(|q| (q.id.as_str(), q)).collect();
-    let mut profile = old.clone();
-    if let Some(site) = site {
-        for (id, task) in &site.tasks {
-            let state = if task.failed {
-                QuestState::Failed
-            } else if task.complete {
-                QuestState::Done
-            } else {
-                continue;
-            };
-            if known.contains_key(id.as_str()) && profile.state(id) != Some(state) {
-                profile.set_quest(id, Some(state), 0);
-            }
-        }
-        for (id, objective) in &site.objectives {
-            if objective.complete || objective.count > 0 {
-                let record = profile.objectives.entry(id.clone()).or_default();
-                record.complete |= objective.complete;
-                record.count = record.count.max(objective.count);
-            }
-        }
-        if let Some(level) = site.level {
-            profile.level = level.clamp(1, MAX_LEVEL);
-        }
-        if site.faction.is_some() {
-            profile.faction.clone_from(&site.faction);
-        }
-        for (id, trader) in &site.traders {
-            profile.traders.insert(id.clone(), *trader);
-        }
-    }
-
-    let mut events: Vec<_> = events
-        .iter()
-        .filter(|e| known.contains_key(e.id.as_str()))
-        .cloned()
-        .collect();
-    events.sort_by_key(|e| e.at);
-    events.dedup();
-    let events = since_reset(&events, &known);
-    let mut last: BTreeMap<&str, &QuestEvent> = BTreeMap::new();
-    for event in events {
-        last.insert(&event.id, event);
-    }
-    let mut doubtful = Vec::new();
-    // Rendues d'abord : elles ouvrent celles qui sont prises.
-    for wanted in [QuestState::Done, QuestState::Failed, QuestState::Taken] {
-        for event in last.values().filter(|e| e.state == wanted) {
-            let current = profile.state(&event.id);
-            if current == Some(wanted) {
-                // La date manque au site ; elle sert aux délais.
-                profile.set_quest(&event.id, Some(wanted), event.at);
-                continue;
-            }
-            let closed = matches!(current, Some(QuestState::Done | QuestState::Failed));
-            if wanted == QuestState::Taken && closed {
-                continue;
-            }
-            let doubt = site.is_some()
-                && match wanted {
-                    QuestState::Taken => {
-                        let rules = Rules::new(quests, &profile, now);
-                        rules.status(known[event.id.as_str()]) == Status::Locked
-                    }
-                    _ => true,
-                };
-            if doubt {
-                doubtful.push((*event).clone());
-                if !trust_doubtful {
-                    continue;
-                }
-            }
-            profile.set_quest(&event.id, Some(wanted), event.at);
-        }
-    }
-
-    let mut deduced = 0;
-    // Le site connaît déjà les quêtes faites : seul, le journal ne remonte pas toujours assez loin.
-    if site.is_none() {
-        let taken: Vec<_> = last.keys().copied().collect();
-        for id in taken {
-            for (id, state) in Rules::new(quests, &profile, now).implied(id) {
-                profile.set_quest(&id, Some(state), 0);
-                deduced += 1;
-            }
-        }
-    }
-    profile.ready = true;
-    profile.seen = profile.seen.max(events.last().map_or(0, |e| e.at));
-
-    let count = |state| {
-        let all = profile.quests.values();
-        all.filter(|q| q.state == state).count()
-    };
-    let (mut only_site, mut only_here) = (Vec::new(), Vec::new());
-    if let Some(site) = site.filter(|s| s.availability_known) {
-        let rules = Rules::new(quests, &profile, now);
-        for quest in quests {
-            let task = site.tasks.get(&quest.id).cloned().unwrap_or_default();
-            let faction = profile.faction.as_deref();
-            if !quest.suits(faction) {
-                continue;
-            }
-            match rules.status(quest) {
-                Status::Locked if task.active => only_site.push(quest.id.clone()),
-                Status::Available if !task.active && !task.complete && !task.failed => {
-                    only_here.push(quest.id.clone());
-                }
-                _ => {}
-            }
-        }
-    }
-    Import {
-        taken: count(QuestState::Taken),
-        done: count(QuestState::Done),
-        failed: count(QuestState::Failed),
-        objectives: profile.objectives.values().filter(|o| o.complete).count(),
-        deduced,
-        since: events.first().map(|e| e.at),
-        doubtful,
-        only_site,
-        only_here,
-        profile,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Quota;
     use crate::game::Requirement;
-    use crate::tracker::TaskState;
 
     use QuestState::{Done, Taken};
 
@@ -1001,93 +834,13 @@ mod tests {
     }
 
     #[test]
-    fn import_from_logs_only() {
-        let quests = vec![
-            quest("a", &[]),
-            quest("b", &[("a", &["complete"])]),
-            quest("c", &[]),
-        ];
-        let events = [
-            event("b", Taken, 30),
-            event("c", Taken, 10),
-            event("c", Done, 20),
-            event("quotidienne", Done, 25),
-        ];
-        let import = import(&Profile::default(), None, &events, false, &quests, 100);
-        assert_eq!((import.taken, import.done, import.deduced), (1, 2, 1));
-        assert_eq!(import.profile.state("a"), Some(Done));
-        assert_eq!((import.since, import.profile.seen), (Some(10), 30));
-        assert!(import.profile.ready && import.profile.quests.len() == 3);
-    }
-
-    #[test]
-    fn events_before_a_reset_are_ignored() {
-        let mut quests = vec![quest("a", &[]), quest("b", &[]), quest("r", &[])];
-        quests[2].restartable = true;
-        let mut events = vec![
-            event("a", Taken, 1),
-            event("a", Done, 2),
-            event("b", Done, 3),
-            event("a", Taken, 10),
-        ];
-        let read = |events: &[QuestEvent]| {
-            import(&Profile::default(), None, events, false, &quests, 100).profile
-        };
-        let p = read(&events);
-        assert_eq!((p.state("a"), p.state("b")), (Some(Taken), None));
-        // Une quête qui se recommence ne prouve rien.
-        events[3].id = "r".into();
-        events.insert(3, event("r", Done, 4));
-        assert_eq!(read(&events).state("b"), Some(Done));
-    }
-
-    #[test]
-    fn the_site_wins_over_the_logs() {
-        let quests = vec![
-            quest("a", &[]),
-            quest("b", &[("a", &["complete"])]),
-            quest("c", &[]),
-        ];
-        let task = |complete, active| TaskState {
-            complete,
-            active,
-            ..TaskState::default()
-        };
-        let site = Progress {
-            tasks: [
-                ("a".to_owned(), task(true, false)),
-                ("b".to_owned(), task(false, true)),
-                ("inconnue".to_owned(), task(true, false)),
-            ]
-            .into(),
-            level: Some(12),
-            faction: Some("USEC".into()),
-            availability_known: true,
-            ..Progress::default()
-        };
-        let events = [
-            event("a", Taken, 5),
-            event("b", Taken, 6),
-            event("c", Done, 7),
-        ];
-        let read = |trust| {
-            import(
-                &Profile::default(),
-                Some(&site),
-                &events,
-                trust,
-                &quests,
-                100,
-            )
-        };
-        let first = read(false);
-        assert_eq!(first.profile.state("a"), Some(Done));
-        assert_eq!(first.profile.state("b"), Some(Taken));
-        assert_eq!(first.profile.state("c"), None);
-        assert_eq!(first.doubtful, [event("c", Done, 7)]);
-        assert_eq!(first.only_here, ["c"]);
-        assert!(first.only_site.is_empty() && first.profile.level == 12);
-        assert_eq!(read(true).profile.state("c"), Some(Done));
+    fn a_reset_seen_while_playing_is_noticed() {
+        let quests = [quest("a", &[]), quest("b", &[])];
+        let mut p = profile(&[("a", Done), ("b", Done)]);
+        p.apply(&[event("a", Taken, 10)], &game(&quests));
+        assert!(!p.looks_reset());
+        p.apply(&[event("b", Taken, 20)], &game(&quests));
+        assert!(p.looks_reset());
     }
 
     #[test]
