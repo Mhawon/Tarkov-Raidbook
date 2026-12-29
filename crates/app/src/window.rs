@@ -13,7 +13,7 @@ use crate::overlay::{self, Overlay, wake};
 use crate::platform;
 use crate::price_window::PriceWindow;
 use crate::profile_panel;
-use crate::reading;
+use crate::scan_hud::{self, ScanHud};
 use crate::settings::{DASHBOARD_SIZE, DEFAULT_POSITION, Settings};
 use crate::settings_page::Tab;
 use crate::setup::Setup;
@@ -48,6 +48,7 @@ pub struct App {
     pub(crate) map: Option<egui::ViewportBuilder>,
     /// Petit panneau de la lecture des marchands, tel qu'à son ouverture.
     hud: Option<egui::ViewportBuilder>,
+    scan_hud: ScanHud,
     /// Fenêtre de prix, telle qu'à son ouverture. Cachée quand il n'y a rien à montrer.
     prices: Option<egui::ViewportBuilder>,
     price_window: PriceWindow,
@@ -89,12 +90,14 @@ impl App {
         let overlay = Overlay::new(shared.clone(), dir.join("cache"), ctx.clone());
         let dashboard = Dashboard::new(shared.clone(), dir.join("cache"), ctx.clone());
         let price_window = PriceWindow::new(shared.clone(), dir.join("cache"));
+        let scan_hud = ScanHud::new(shared.clone(), dir.join("cache"));
         Self {
             shared,
             overlay,
             dashboard,
             map: None,
             hud: None,
+            scan_hud,
             prices: None,
             price_window,
             price_key: false,
@@ -205,7 +208,7 @@ impl App {
         let session = state.session.as_ref().filter(|s| s.running);
         let area = session.and_then(|s| s.area);
         if self.hud.is_some() != area.is_some() {
-            self.hud = area.map(|area| reading::hud(area, ctx.pixels_per_point()));
+            self.hud = area.map(|area| scan_hud::window(area, ctx.pixels_per_point()));
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
@@ -285,7 +288,7 @@ impl eframe::App for App {
             self.overlay.show(&ctx, map);
         }
         if let Some(hud) = self.hud.clone() {
-            reading::show_hud(&ctx, hud, &self.shared);
+            self.scan_hud.show(&ctx, hud);
         }
         if let Some(window) = self.prices.clone() {
             self.price_window.show(&ctx, window);

@@ -30,6 +30,7 @@ mod raid_sheet;
 mod raids;
 mod reading;
 mod report;
+mod scan_hud;
 mod scenery;
 mod settings;
 mod settings_page;
@@ -149,7 +150,7 @@ fn main() -> eframe::Result {
             std::thread::spawn(move || {
                 traders::run(&traders, || {
                     overlay::wake(&ctx);
-                    reading::wake_hud(&ctx);
+                    scan_hud::wake(&ctx);
                 });
             });
             let ctx = cc.egui_ctx.clone();

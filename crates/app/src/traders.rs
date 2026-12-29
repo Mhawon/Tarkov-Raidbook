@@ -7,7 +7,7 @@
 //! les places ci-dessous sont celles d'un écran de 2560 × 1440, agrandies ou réduites.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tmo_core::{
     Chapter, Dataset, GameMode, Lang, Reading, Row, Standing, StepState, StoryStep, named_quests,
@@ -16,6 +16,7 @@ use tmo_core::{
 use tmo_vision::{Image, Line, Reader};
 
 use crate::platform;
+use crate::scan_hud::FEED;
 use crate::state::Shared;
 use crate::text::trader_name;
 
@@ -59,6 +60,16 @@ pub enum Page {
     Story(String),
 }
 
+/// Ce que l'écran dit d'une ligne reconnue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sight {
+    Done,
+    Current,
+    Failed,
+    Locked,
+    Plain,
+}
+
 /// Lecture en cours, ou finie et à vérifier.
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -71,6 +82,12 @@ pub struct Session {
     pub current: Option<Page>,
     /// Fenêtre du jeu, tant qu'il est devant.
     pub area: Option<[i32; 4]>,
+    /// Dernières lignes reconnues sur la page ouverte, la plus récente à la fin.
+    pub feed: Vec<(String, Sight)>,
+    /// Page de ces lignes.
+    fed: Option<Page>,
+    /// Dernière fois que l'écran a appris quelque chose.
+    pub progress: Option<Instant>,
 }
 
 impl Session {
@@ -90,6 +107,9 @@ impl Session {
             reading: Reading::default(),
             current: None,
             area: None,
+            feed: Vec::new(),
+            fed: None,
+            progress: None,
         }
     }
 }
@@ -597,6 +617,30 @@ fn read(
     Some(Page::Trader(current))
 }
 
+/// Lignes que la dernière lecture a ajoutées : quêtes, puis étapes de l'histoire.
+fn news(old: &Reading, new: &Reading, data: &Dataset) -> Vec<(String, Sight)> {
+    let quests = new.news(old, &data.game).into_iter();
+    let mut all: Vec<_> = quests.map(|(name, row)| (name, row.into())).collect();
+    for (id, record) in &new.story {
+        let before = old.story.get(id).map_or(&[][..], |r| &r.steps);
+        let fresh = record.steps.iter().filter(|step| {
+            let same = |s: &&StoryStep| s.text == step.text && s.state == step.state;
+            before.iter().find(same).is_none()
+        });
+        // Le jeu met la plus récente en haut : elle finit en tête du fil.
+        all.extend(fresh.rev().map(|step| {
+            let sight = match step.state {
+                StepState::Done => Sight::Done,
+                StepState::Todo => Sight::Current,
+                StepState::Failed => Sight::Failed,
+                StepState::Skipped => Sight::Plain,
+            };
+            (step.text.clone(), sight)
+        }));
+    }
+    all
+}
+
 pub fn run(shared: &Shared, repaint: impl Fn()) {
     // Chargé seulement le temps d'une lecture.
     let mut reader = None;
@@ -648,6 +692,21 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         };
         let changed = session.current != current || session.reading != reading;
         let save = story && session.story && session.reading.story != reading.story;
+        // Le fil des lignes ne concerne que la page ouverte.
+        // Perdue un instant, la même page garde son fil.
+        if current.is_some() && session.fed != current {
+            session.feed.clear();
+            session.fed.clone_from(&current);
+        }
+        if session.reading != reading {
+            session.progress = Some(Instant::now());
+            if let Some(data) = &data {
+                let fresh = news(&session.reading, &reading, data);
+                session.feed.extend(fresh);
+                let extra = session.feed.len().saturating_sub(FEED);
+                session.feed.drain(..extra);
+            }
+        }
         session.current = current;
         session.reading = reading;
         // Un seul chapitre à la fois : rien à vérifier d'avance, tout se corrige dans sa fiche.

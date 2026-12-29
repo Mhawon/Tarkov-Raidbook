@@ -1,11 +1,10 @@
-//! Lecture des quêtes dans le jeu, côté interface : l'étape « Lecture » du setup, et le petit
-//! panneau par-dessus le jeu.
+//! Lecture des quêtes dans le jeu : l'étape « Lecture » du setup. Le petit panneau par-dessus le
+//! jeu est dans `scan_hud.rs`.
 
 use eframe::egui::{
     self, Align, Align2, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
-    ViewportBuilder, ViewportId,
 };
-use tmo_core::{Chapter, ChapterRecord, Dataset, Lang};
+use tmo_core::{Dataset, Lang};
 
 use crate::dashboard::signed;
 use crate::quest_card::paint_trader;
@@ -17,17 +16,11 @@ use crate::tiles::Tiles;
 use crate::traders::{Page, Session};
 use crate::widgets::roman;
 
-const HUD_SIZE: Vec2 = Vec2::new(400.0, 64.0);
-
-fn hud_id() -> ViewportId {
-    ViewportId::from_hash_of("reading")
-}
-
 /// Marchands sans page de quêtes dans le jeu : Lightkeeper et le conducteur du BTR.
 const NO_PAGE: [&str; 2] = ["638f541a29ffd1183d187f57", "656f0f98d80a697f855d34b1"];
 
 /// Marchands à lire, dans l'ordre du jeu, puis ceux qui ont été vus sans être attendus.
-fn expected(data: &Dataset, session: &Session) -> Vec<String> {
+pub fn expected(data: &Dataset, session: &Session) -> Vec<String> {
     let mut all: Vec<_> = data.game.traders.iter().map(|t| t.id.clone()).collect();
     let gives = |id: &String| data.game.quests.iter().any(|q| q.trader == *id);
     all.retain(|id| gives(id) && !NO_PAGE.contains(&id.as_str()));
@@ -297,135 +290,4 @@ fn trader(
     let ink = if seen > 0 { theme::GREEN } else { theme::MUTED };
     let line = Pos2::new(left, rect.top() + 44.0);
     painter.text(line, Align2::LEFT_TOP, text, font, ink);
-}
-
-/// Place du petit panneau, en bas à droite de la page, là où rien n'est lu.
-pub fn hud(area: [i32; 4], pixels_per_point: f32) -> ViewportBuilder {
-    let [left, top, width, height] = area.map(|v| v as f32);
-    let scale = (height / 1440.0).min(width / 2560.0);
-    let right = left + width / 2.0 + 1250.0 * scale;
-    let bottom = top + 1335.0 * scale;
-    let at = egui::pos2(right, bottom) / pixels_per_point - HUD_SIZE;
-    ViewportBuilder::default()
-        .with_title("Tarkov Raidbook - lecture")
-        .with_position(at)
-        .with_inner_size(HUD_SIZE)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_resizable(false)
-        .with_has_shadow(false)
-        .with_always_on_top()
-        .with_taskbar(false)
-        .with_active(false)
-        .with_mouse_passthrough(true)
-}
-
-pub fn show_hud(ctx: &egui::Context, window: ViewportBuilder, shared: &Shared) {
-    let shared = shared.clone();
-    ctx.show_viewport_deferred(hud_id(), window, move |ui, _| {
-        let (lang, session, data) = {
-            let state = shared.lock();
-            (
-                state.settings.lang,
-                state.session.clone(),
-                state.data.clone(),
-            )
-        };
-        let (Some(session), Some(data)) = (session, data) else {
-            return;
-        };
-        let rect = ui.max_rect();
-        ui.painter().rect_filled(rect, 0.0, theme::PANEL);
-        let edge = egui::Stroke::new(1.0, theme::EDGE);
-        ui.painter()
-            .rect_stroke(rect, 0.0, edge, egui::StrokeKind::Inside);
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(14, 10))
-            .show(ui, |ui| {
-                let (title, text) = match &session.current {
-                    Some(Page::Quests) => {
-                        let read = session.reading.accepted();
-                        (
-                            match lang {
-                                Lang::Fr => format!("Quêtes acceptées lues : {read}"),
-                                Lang::En => format!("Accepted quests read: {read}"),
-                            },
-                            tr(
-                                lang,
-                                "Défiler lentement jusqu'en bas, puis terminer dans l'outil.",
-                                "Scroll slowly to the bottom, then finish in the tool.",
-                            ),
-                        )
-                    }
-                    Some(Page::Trader(id)) => {
-                        let seen = session.reading.count(&data.game, id);
-                        let name = trader_name(lang, id);
-                        (
-                            match lang {
-                                Lang::Fr => format!("{name} : {seen} quêtes lues"),
-                                Lang::En => format!("{name}: {seen} quests read"),
-                            },
-                            tr(
-                                lang,
-                                "Défiler lentement, puis passer au marchand suivant.",
-                                "Scroll slowly, then go to the next trader.",
-                            ),
-                        )
-                    }
-                    Some(Page::Story(name)) => {
-                        let same = |r: &&ChapterRecord| r.name == *name;
-                        let id = Chapter::named(name).map(|c| c.id);
-                        let record = id.and_then(|id| session.reading.story.get(id));
-                        let record = record.or(session.reading.story.values().find(same));
-                        let read = record.map_or(0, |r| r.steps.len());
-                        (
-                            match lang {
-                                Lang::Fr => format!("{name} : {read} étapes lues"),
-                                Lang::En => format!("{name}: {read} steps read"),
-                            },
-                            tr(
-                                lang,
-                                "Déplier la liste, défiler, puis ouvrir le chapitre suivant.",
-                                "Unfold the list, scroll, then open the next chapter.",
-                            ),
-                        )
-                    }
-                    None => (
-                        tr(lang, "Lecture en attente", "Waiting to read").to_owned(),
-                        if session.story {
-                            tr(
-                                lang,
-                                "Ouvrir « Personnage », onglet « Quêtes », « Histoire ».",
-                                "Open “Character”, “Tasks” tab, then the story.",
-                            )
-                        } else if session.reading.traders.is_empty() {
-                            tr(
-                                lang,
-                                "Ouvrir la page des marchands, onglet « Quêtes ».",
-                                "Open the traders page, “Tasks” tab.",
-                            )
-                        } else if session.reading.accepted() == 0 {
-                            tr(
-                                lang,
-                                "Ouvrir « Personnage », onglet « Quêtes », « Annexes ».",
-                                "Open “Character”, “Tasks” tab.",
-                            )
-                        } else {
-                            tr(
-                                lang,
-                                "Revenir dans l'outil pour terminer.",
-                                "Go back to the tool to finish.",
-                            )
-                        },
-                    ),
-                };
-                ui.label(theme::title(&title, 18.0));
-                ui.label(RichText::new(text).size(13.0).color(theme::BONE));
-            });
-    });
-}
-
-/// À redessiner à chaque ligne lue.
-pub fn wake_hud(ctx: &egui::Context) {
-    ctx.request_repaint_of(hud_id());
 }

@@ -114,6 +114,50 @@ impl Reading {
         self.accepted.len() + self.unknown.len()
     }
 
+    /// Lignes de l'onglet « Quêtes » absentes du catalogue.
+    pub fn unlisted(&self) -> usize {
+        self.unknown.len()
+    }
+
+    /// État lu le plus souvent pour une quête.
+    fn state(&self, quest: &str) -> Option<Row> {
+        match self.quests.get(quest) {
+            Some([done, current]) if done >= current => Some(Row::Done),
+            Some(_) => Some(Row::Current),
+            None => self.locked.contains(quest).then_some(Row::Locked),
+        }
+    }
+
+    /// Quêtes de ce marchand lues comme terminées, puis en cours.
+    pub fn tally(&self, game: &GameData, trader: &str) -> [usize; 2] {
+        let quests = game.quests.iter().filter(|q| q.trader == trader);
+        let states: Vec<_> = quests.filter_map(|q| self.state(&q.id)).collect();
+        [Row::Done, Row::Current].map(|row| states.iter().filter(|s| **s == row).count())
+    }
+
+    /// Quêtes reconnues depuis `old`, par leur nom, dans l'ordre du catalogue.
+    pub fn news(&self, old: &Self, game: &GameData) -> Vec<(String, Option<Row>)> {
+        let accepted = self.accepted.difference(&old.accepted);
+        // Un même nom pour plusieurs quêtes : une seule ligne.
+        let accepted: BTreeSet<_> = accepted.filter_map(|ids| ids.first()).collect();
+        let mut names = Vec::new();
+        for quest in &game.quests {
+            let row = if accepted.contains(&quest.id) {
+                Some(Row::Current)
+            } else if self.seen.contains(&quest.id) && !old.seen.contains(&quest.id) {
+                self.state(&quest.id)
+            } else {
+                continue;
+            };
+            if !names.iter().any(|(name, _)| *name == quest.name) {
+                names.push((quest.name.clone(), row));
+            }
+        }
+        let unknown = self.unknown.iter().skip(old.unknown.len());
+        names.extend(unknown.map(|name| (name.clone(), None)));
+        names
+    }
+
     /// Nombre de quêtes de ce marchand reconnues à l'écran.
     pub fn count(&self, game: &GameData, trader: &str) -> usize {
         let quests = game.quests.iter().filter(|q| q.trader == trader);
@@ -385,6 +429,36 @@ mod tests {
             names: names.iter().map(|n| (*n).to_owned()).collect(),
             ..Quest::default()
         }
+    }
+
+    #[test]
+    fn news_since_the_last_look() {
+        let quests: Vec<_> = ["a", "b", "c"]
+            .map(|id| Quest {
+                name: id.to_uppercase(),
+                trader: "t".to_owned(),
+                ..quest(id, &[])
+            })
+            .into();
+        let mut reading = Reading::default();
+        reading.add(&[&quests[0]], Some(Row::Done));
+        let old = reading.clone();
+        reading.add(&[&quests[0]], Some(Row::Done));
+        reading.add(&[&quests[1]], Some(Row::Current));
+        reading.accept(&[], "Inconnue");
+        let game = GameData {
+            quests,
+            ..GameData::default()
+        };
+        assert_eq!(
+            reading.news(&old, &game),
+            [
+                ("B".to_owned(), Some(Row::Current)),
+                ("Inconnue".to_owned(), None)
+            ]
+        );
+        assert_eq!(reading.tally(&game, "t"), [1, 1]);
+        assert_eq!(reading.unlisted(), 1);
     }
 
     #[test]

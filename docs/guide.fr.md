@@ -110,7 +110,7 @@ Au premier lancement, le setup tient en trois étapes :
 L'étape « Lecture » du setup, ou plus tard « Relire les quêtes à l'écran » dans « Personnage », relève le niveau, les réputations, les niveaux des marchands et l'état des quêtes :
 
 1. Lancer la lecture, puis ouvrir « Marchands » dans le jeu, onglet « Quêtes », avec « Voir complétées » coché et « Voir verrouillées » décoché. Les quêtes verrouillées, en rouge, sont ignorées si elles sont affichées, mais elles allongent la liste.
-2. Faire défiler lentement la liste de chaque marchand. Un petit panneau compte les quêtes lues.
+2. Faire défiler lentement la liste de chaque marchand. Un panneau, en bas à droite du jeu, suit la lecture : quêtes lues, terminées et en cours, dernières lignes reconnues, marchands déjà ouverts, et quoi ouvrir ensuite. Bleu : des lignes nouvelles arrivent ; vert : tout ce qui est à l'écran est lu ; doré : la page à lire n'est pas ouverte.
 3. Ouvrir ensuite « Personnage » dans le jeu, onglet « Quêtes », « Annexes », et faire défiler toute la liste. Elle contient toutes les quêtes acceptées, y compris celles du conducteur du BTR et de Lightkeeper, qui n'ont pas de page chez les marchands.
 4. Facultatif : dans « Histoire », ouvrir chaque chapitre l'un après l'autre (voir plus bas).
 5. Revenir à l'outil et choisir « Vérifier ». Rien n'est enregistré avant la fin de cette dernière étape, et l'ancien profil est gardé en copie.
