@@ -8,18 +8,18 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Frame, Margin, Pos2, RichText, Sense, Shape, Stroke, Vec2,
 };
 use tmo_core::{
-    Dataset, GameMap, Kind, Lang, Need, NeedKind, Objective, Profile, Quest, QuestState, QuestView,
-    Reason, Rules, Status, WikiImage, numbers,
+    Dataset, End, GameMap, Kind, Lang, Need, NeedKind, Objective, Profile, Quest, QuestState,
+    QuestView, Reason, Rules, Side, Status, WikiImage, numbers,
 };
 
 use crate::dashboard::signed;
 use crate::overlay::wake;
+use crate::report::Report;
 use crate::settings::{Pending, Settings};
 use crate::state::{Focus, Page, Shared, Wiki};
 use crate::text::{tr, trader_name};
 use crate::theme;
 use crate::tiles::{Image, Tiles};
-use crate::tree::tree_button;
 use crate::widgets::{cross, primary, stepper, stepper_size};
 
 pub const GREY: Color32 = theme::MUTED;
@@ -84,52 +84,9 @@ impl Card<'_> {
     pub fn raid_bar(&self, ui: &mut egui::Ui, data: &Dataset) {
         let lang = self.lang();
         let mode = self.settings.mode;
-        let pending = self.settings.pending(mode);
-        if !pending.is_empty() {
-            let frame = Frame::new()
-                .fill(Color32::from_rgb(44, 37, 20))
-                .corner_radius(2.0)
-                .inner_margin(Margin::same(6));
-            frame.show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let count = pending.quests.len() + pending.objectives.len();
-                let title = format!("{} ({count})", tr(lang, "En attente", "Waiting"));
-                egui::CollapsingHeader::new(RichText::new(title).color(WAITING))
-                    .id_salt("raid")
-                    .show(ui, |ui| self.waiting_list(ui, data));
-                ui.horizontal_wrapped(|ui| {
-                    let done = primary(tr(lang, "Partie réussie", "Raid survived"));
-                    let hint = tr(
-                        lang,
-                        "Valider tout ce qui est en attente",
-                        "Complete everything waiting",
-                    );
-                    if ui.add(done).on_hover_text(hint).clicked() {
-                        self.shared.finish_raid();
-                        self.changed();
-                    }
-                    let hint = tr(
-                        lang,
-                        "Mort ou porté disparu : vider la liste sans rien valider",
-                        "Dead or missing: clear the list, nothing is completed",
-                    );
-                    let lost = ui.button(tr(lang, "Partie perdue", "Raid lost"));
-                    if lost.on_hover_text(hint).clicked() {
-                        self.edit_pending(|pending| *pending = Pending::default());
-                    }
-                });
-            });
-        }
+        self.raid_end(ui, data);
         self.notices(ui, data);
         self.visits(ui, data);
-        // Le tableau de bord le montre déjà.
-        if self.ctx.viewport_id() != egui::ViewportId::ROOT && self.shared.lock().report.is_some() {
-            let text = tr(lang, "Rapport de partie", "Raid report");
-            if ui.add(primary(text)).clicked() {
-                self.shared.lock().open_page(Page::Quests);
-                self.changed();
-            }
-        }
         let undo = self.shared.lock().undo.clone();
         if let Some(undo) = undo.filter(|u| u.mode == mode) {
             ui.horizontal_wrapped(|ui| {
@@ -154,6 +111,139 @@ impl Card<'_> {
                     self.shared.lock().undo = None;
                 }
             });
+        }
+    }
+
+    /// Étapes qui attendent l'extraction ; la partie finie, une seule question les valide ou non.
+    fn raid_end(&self, ui: &mut egui::Ui, data: &Dataset) {
+        let lang = self.lang();
+        let pending = self.settings.pending(self.settings.mode);
+        let (raid, report) = {
+            let state = self.shared.lock();
+            let report = state.report.as_ref();
+            let asks = |r: &Report| !r.is_empty(data, self.profile, pending);
+            (state.raid.is_some(), report.is_some_and(asks))
+        };
+        // Le tableau de bord montre déjà le rapport, qui pose la même question.
+        let dashboard = self.ctx.viewport_id() == egui::ViewportId::ROOT;
+        if report && dashboard || pending.is_empty() && !report {
+            return;
+        }
+        let frame = Frame::new()
+            .fill(Color32::from_rgb(44, 37, 20))
+            .corner_radius(2.0)
+            .inner_margin(Margin::same(6));
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let count = pending.quests.len() + pending.objectives.len();
+            if count > 0 {
+                let title = tr(
+                    lang,
+                    "En attente de l'extraction",
+                    "Waiting for the extraction",
+                );
+                let title = RichText::new(format!("{title} ({count})")).color(WAITING);
+                egui::CollapsingHeader::new(title)
+                    .id_salt("raid")
+                    .show(ui, |ui| self.waiting_list(ui, data));
+            }
+            if raid {
+                let hint = tr(
+                    lang,
+                    "L'outil le voit seul dans les journaux du jeu. À n'utiliser que s'il l'a \
+                     manqué.",
+                    "The tool sees it by itself in the game logs. Only needed if it missed it.",
+                );
+                let text = RichText::new(tr(lang, "Partie terminée", "Raid is over")).small();
+                if ui.button(text).on_hover_text(hint).clicked() {
+                    self.shared.lock().leave_raid();
+                    self.changed();
+                }
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                self.raid_answers(ui);
+                let text = tr(lang, "Détail", "Details");
+                if report && ui.button(text).clicked() {
+                    self.shared.lock().open_page(Page::Quests);
+                    self.changed();
+                }
+            });
+        });
+    }
+
+    /// Les deux réponses à « Sortie réussie ? ».
+    pub fn raid_answers(&self, ui: &mut egui::Ui) {
+        let lang = self.lang();
+        // Le jeu a affiché l'issue : il ne reste qu'à valider.
+        let end = {
+            let state = self.shared.lock();
+            let here = state.ended.filter(|e| e.mode == state.settings.mode);
+            let raid = here.and_then(|_| state.ended_raid());
+            let mine = raid.filter(|r| r.side != Some(Side::Scav));
+            mine.and_then(|r| r.end)
+        };
+        if let Some(survived) = end.and_then(End::survived) {
+            let label = tr(lang, "Valider", "Confirm");
+            let hint = if survived {
+                tr(
+                    lang,
+                    "Sortie réussie, d'après le jeu : valider ce qui a été fait",
+                    "Extracted, from the game: complete what was done",
+                )
+            } else {
+                tr(
+                    lang,
+                    "Pas de sortie, d'après le jeu : ce qui l'attendait reste à refaire",
+                    "Not extracted, from the game: what was waiting for it is to be done again",
+                )
+            };
+            if ui.add(primary(label)).on_hover_text(hint).clicked() {
+                self.shared.raid_over(survived);
+                self.changed();
+            }
+            let hint = tr(
+                lang,
+                "Répondre à la main si l'issue est fausse",
+                "Answer by hand if the outcome is wrong",
+            );
+            let button = ui.button(tr(lang, "Corriger", "Correct"));
+            if button.on_hover_text(hint).clicked() {
+                let mut state = self.shared.lock();
+                if let Some(raid) = state.edit_ended() {
+                    raid.end = None;
+                }
+                if let Some(ended) = &mut state.ended {
+                    ended.until = None;
+                }
+                drop(state);
+                self.changed();
+            }
+            return;
+        }
+        ui.label(theme::title(
+            tr(lang, "Sortie réussie\u{a0}?", "Extracted?"),
+            15.0,
+        ));
+        let hint = tr(
+            lang,
+            "Valider ce qui a été fait pendant la partie",
+            "Complete what was done during the raid",
+        );
+        let yes = primary(tr(lang, "Oui, extrait", "Yes, extracted"));
+        if ui.add(yes).on_hover_text(hint).clicked() {
+            self.shared.raid_over(true);
+            self.changed();
+        }
+        let hint = tr(
+            lang,
+            "Mort ou porté disparu : ce qui attendait l'extraction reste à refaire",
+            "Dead or missing: what was waiting for the extraction is to be done again",
+        );
+        let no = ui.button(tr(lang, "Non, mort", "No, died"));
+        if no.on_hover_text(hint).clicked() {
+            self.shared.raid_over(false);
+            self.changed();
         }
     }
 
@@ -368,12 +458,7 @@ impl Card<'_> {
         self.conditions(ui, view);
         ui.horizontal_wrapped(|ui| {
             self.quest_buttons(ui, view);
-            self.tree_button(ui, view.quest);
-            if let Some(url) = &view.quest.wiki
-                && ui.button("Wiki").clicked()
-            {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            }
+            self.more(ui, view);
         });
         self.wiki_images(ui, tiles, view.quest);
         target
@@ -515,17 +600,11 @@ impl Card<'_> {
         }
     }
 
+    /// L'action principale d'une quête, selon son état ; les autres sont dans `more`.
     pub fn quest_buttons(&self, ui: &mut egui::Ui, view: &QuestView) {
         let lang = self.lang();
         let Some(rules) = self.rules else { return };
         let id = &view.quest.id;
-        let set = |state, implied| {
-            self.shared.set_quests(vec![id.clone()], state, implied);
-            self.changed();
-        };
-        if matches!(view.status, Status::Taken | Status::Available) {
-            self.quest_button(ui, view);
-        }
         match view.status {
             Status::Available | Status::Unsure | Status::Locked => {
                 let implied = rules.implied(id);
@@ -543,34 +622,127 @@ impl Card<'_> {
                     );
                     hint.push_str(&format!("\n{text} {}", implied.len()));
                 }
-                let button = ui.button(tr(lang, "Prise", "Taken"));
+                let button = ui.button(tr(lang, "Marquer comme prise", "Mark as taken"));
                 if button.on_hover_text(hint).clicked() {
-                    set(Some(QuestState::Taken), implied);
+                    self.set_quest(id, Some(QuestState::Taken), implied);
                 }
             }
-            Status::Taken => {
-                if ui.button(tr(lang, "Échouée", "Failed")).clicked() {
-                    set(Some(QuestState::Failed), Vec::new());
-                }
-                let hint = tr(
-                    lang,
-                    "Retirer des quêtes prises",
-                    "Remove from the taken quests",
-                );
-                let button = ui.button(tr(lang, "Pas prise", "Not taken"));
-                if button.on_hover_text(hint).clicked() {
-                    set(None, Vec::new());
-                }
-            }
+            Status::Taken => self.quest_button(ui, view),
             // Exclue par une autre : c'est l'autre qu'il faut rouvrir.
             Status::Failed if rules.excluded_by(view.quest).is_some() => {}
             Status::Done | Status::Failed => {
                 let hint = tr(lang, "Remettre en quête prise", "Back to a taken quest");
                 let button = ui.button(tr(lang, "Rouvrir", "Reopen"));
                 if button.on_hover_text(hint).clicked() {
-                    set(Some(QuestState::Taken), Vec::new());
+                    self.set_quest(id, Some(QuestState::Taken), Vec::new());
                 }
             }
+        }
+    }
+
+    fn set_quest(&self, id: &str, state: Option<QuestState>, implied: Vec<(String, QuestState)>) {
+        self.shared.set_quests(vec![id.to_owned()], state, implied);
+        self.changed();
+    }
+
+    /// Bouton « … » : le même menu qu'au clic droit sur la quête, pour qui ne le connaît pas.
+    pub fn more(&self, ui: &mut egui::Ui, view: &QuestView) {
+        let menu = ui.menu_button("…", |ui| self.menu(ui, view));
+        menu.response.on_hover_text(tr(
+            self.lang(),
+            "Autres actions, aussi au clic droit sur une quête",
+            "More actions, also with a right click on a quest",
+        ));
+    }
+
+    /// Clic droit sur une quête, où qu'elle soit montrée.
+    pub fn context(&self, response: &egui::Response, view: &QuestView) {
+        response.context_menu(|ui| self.menu(ui, view));
+    }
+
+    pub fn menu(&self, ui: &mut egui::Ui, view: &QuestView) {
+        let lang = self.lang();
+        let quest = view.quest;
+        ui.set_min_width(190.0);
+        ui.label(RichText::new(&quest.name).size(12.5).color(GREY));
+        self.quest_buttons(ui, view);
+        ui.separator();
+        // Lu ici : la plupart des appelants n'ont pas les données sous la main.
+        let data = self.shared.lock().data.clone();
+        if let Some(data) = data.as_deref() {
+            self.show_button(ui, data, quest);
+        }
+        let hidden = self.settings.quest_hidden(&quest.id);
+        if !hidden && matches!(view.status, Status::Taken | Status::Available) {
+            let text = if self.settings.focus.as_deref() == Some(quest.id.as_str()) {
+                tr(lang, "Montrer toutes les quêtes", "Show all quests")
+            } else {
+                tr(lang, "Ne montrer qu'elle", "Show only this one")
+            };
+            if ui.button(text).clicked() {
+                self.shared.lock().settings.toggle_focus(&quest.id);
+                self.changed();
+            }
+        }
+        let text = if hidden {
+            tr(lang, "Remettre sur la carte", "Put back on the map")
+        } else {
+            tr(lang, "Masquer de la carte", "Hide from the map")
+        };
+        if ui.button(text).clicked() {
+            self.shared.lock().settings.toggle_quest(&quest.id);
+            self.changed();
+        }
+        ui.separator();
+        if self.rules.is_some_and(|rules| rules.linked(quest))
+            && ui
+                .button(tr(lang, "Arbre des quêtes", "Quest tree"))
+                .clicked()
+        {
+            self.shared.lock().open_tree(&quest.id);
+            self.changed();
+        }
+        if let Some(url) = &quest.wiki
+            && ui.button(tr(lang, "Page du wiki", "Wiki page")).clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+        match view.status {
+            Status::Available => {
+                ui.separator();
+                let text = tr(lang, "Marquer comme terminée", "Mark as completed");
+                if ui.button(text).clicked() {
+                    self.set_quest(&quest.id, Some(QuestState::Done), Vec::new());
+                }
+            }
+            Status::Taken => {
+                ui.separator();
+                let text = tr(lang, "Marquer comme échouée", "Mark as failed");
+                if ui.button(text).clicked() {
+                    self.set_quest(&quest.id, Some(QuestState::Failed), Vec::new());
+                }
+                let text = tr(lang, "Retirer des quêtes prises", "Remove from taken");
+                if ui.button(text).clicked() {
+                    self.set_quest(&quest.id, None, Vec::new());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Montre la quête sur la carte, si elle s'y passe.
+    pub fn show_button(&self, ui: &mut egui::Ui, data: &Dataset, quest: &Quest) {
+        let Some(map) = self.map_of(data, quest, None) else {
+            return;
+        };
+        let text = tr(self.lang(), "Voir sur la carte", "Show on the map");
+        if ui.button(text).on_hover_text(&map.name).clicked() {
+            self.shared.lock().open_map(Some(Focus {
+                map: map.normalized_name.clone(),
+                quest: quest.id.clone(),
+                objective: None,
+            }));
+            self.changed();
         }
     }
 
@@ -580,9 +752,15 @@ impl Card<'_> {
         let id = &view.quest.id;
         let pending = self.settings.pending(self.settings.mode);
         if pending.quests.contains(id) {
-            let text = RichText::new(tr(lang, "En attente ×", "Waiting ×")).color(WAITING);
+            let text = RichText::new(tr(lang, "Attend l'extraction ×", "Awaiting extraction ×"))
+                .color(WAITING);
             let button = ui.add(mark_button(text));
-            paint_mark(ui.painter(), mark_place(&button), Mark::Waiting, WAITING);
+            paint_mark(
+                ui.painter(),
+                mark_place(ui, &button),
+                Mark::Waiting,
+                WAITING,
+            );
             let hint = tr(
                 lang,
                 "Retirer de la liste d'attente",
@@ -594,23 +772,20 @@ impl Card<'_> {
             return;
         }
         let immediate = view.immediate();
-        let (label, hint) = if immediate {
-            (
-                tr(lang, "Valider la quête", "Complete quest"),
-                tr(
-                    lang,
-                    "Acquis immédiatement, sans attendre la fin de la partie.",
-                    "Counts immediately, without waiting for the end of the raid.",
-                ),
+        let label = tr(lang, "C'est fait", "Done");
+        let hint = if immediate {
+            tr(
+                lang,
+                "Quête validée tout de suite.",
+                "The quest is completed right away.",
             )
         } else {
-            (
-                tr(lang, "Pré-valider", "Pre-complete"),
-                tr(
-                    lang,
-                    "Extraction nécessaire : la quête sera validée avec « Partie réussie ».",
-                    "Extraction required: the quest is completed with \"Raid survived\".",
-                ),
+            tr(
+                lang,
+                "Il faut encore s'extraire : la quête sera validée en fin de partie, si la sortie \
+                 est réussie.",
+                "Extraction still needed: the quest is completed at the end of the raid, if you \
+                 extract.",
             )
         };
         let mut hint = hint.to_owned();
@@ -625,7 +800,7 @@ impl Card<'_> {
         } else {
             (Mark::Waiting, WAITING)
         };
-        paint_mark(ui.painter(), mark_place(&button), mark, color);
+        paint_mark(ui.painter(), mark_place(ui, &button), mark, color);
         if button.on_hover_text(hint).clicked() {
             if immediate {
                 let done = Some(QuestState::Done);
@@ -760,8 +935,8 @@ impl Card<'_> {
         } else {
             tr(
                 lang,
-                "Mise en attente, puis validation avec « Partie réussie »",
-                "Kept waiting, then completed with \"Raid survived\"",
+                "Validé en fin de partie, si la sortie est réussie",
+                "Completed at the end of the raid, after extracting",
             )
         };
         let checkbox = checkbox.on_hover_text(hint);
@@ -959,52 +1134,28 @@ impl Card<'_> {
         self.changed();
     }
 
-    /// Ouvre l'arbre des prérequis et des suites, dans le tableau de bord.
-    pub fn tree_button(&self, ui: &mut egui::Ui, quest: &Quest) {
-        if !self.rules.is_some_and(|rules| rules.linked(quest)) {
-            return;
-        }
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), Sense::hover());
-        let id = ui.scope_id().with(("tree", &quest.id));
-        if tree_button(ui, rect, id, self.lang()).clicked() {
-            self.shared.lock().open_tree(&quest.id);
-            self.changed();
-        }
-    }
-
-    /// Viseur : la carte ne montre plus que cette quête, ou de nouveau toutes.
+    /// Viseur de la seule quête montrée, qui les remet toutes. Il n'apparaît que sur elle : pour en
+    /// choisir une, c'est le menu.
     pub fn focus_button(&self, ui: &mut egui::Ui, quest: &Quest) {
         let lang = self.lang();
-        let on = self.settings.focus.as_deref() == Some(quest.id.as_str());
+        if self.settings.focus.as_deref() != Some(quest.id.as_str()) {
+            return;
+        }
         let (rect, _) = ui.allocate_exact_size(EYE, Sense::hover());
         let id = ui.scope_id().with(("focus", &quest.id));
-        if focus_mark(ui, rect, id, on, lang).clicked() {
+        if focus_mark(ui, rect, id, lang).clicked() {
             self.shared.lock().settings.toggle_focus(&quest.id);
             self.changed();
         }
     }
 
-    /// Œil qui masque une quête de la carte, ou l'y remet. Vrai si elle vient d'être masquée.
-    pub fn hide_button(&self, ui: &mut egui::Ui, quest: &Quest) -> bool {
-        let lang = self.lang();
-        let hidden = self.settings.quest_hidden(&quest.id, &quest.trader);
-        let hint = if hidden {
-            tr(lang, "Afficher sur la carte", "Show on the map")
-        } else {
-            tr(lang, "Masquer de la carte", "Hide from the map")
-        };
-        if !eye_button(ui, hidden).on_hover_text(hint).clicked() {
-            return false;
+    /// Œil barré d'une quête masquée, qui la remet sur la carte.
+    pub fn hide_button(&self, ui: &mut egui::Ui, quest: &Quest) {
+        let hint = tr(self.lang(), "Remettre sur la carte", "Put back on the map");
+        if eye_button(ui).on_hover_text(hint).clicked() {
+            self.shared.lock().settings.toggle_quest(&quest.id);
+            self.changed();
         }
-        let settings = &mut self.shared.lock().settings;
-        if hidden {
-            settings.hidden_traders.retain(|t| *t != quest.trader);
-            settings.hidden_quests.retain(|q| *q != quest.id);
-        } else {
-            settings.toggle_quest(&quest.id);
-        }
-        self.changed();
-        !hidden
     }
 }
 
@@ -1088,19 +1239,13 @@ pub fn wiki_preview(
         });
 }
 
-/// Viseur, doré quand la quête est la seule montrée.
-pub fn focus_mark(
-    ui: &egui::Ui,
-    rect: egui::Rect,
-    id: egui::Id,
-    on: bool,
-    lang: Lang,
-) -> egui::Response {
+/// Viseur doré de la seule quête montrée.
+pub fn focus_mark(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, lang: Lang) -> egui::Response {
     let response = ui.interact(rect, id, Sense::click());
-    let color = match (on, response.hovered()) {
-        (true, _) => theme::GOLD,
-        (_, true) => Color32::WHITE,
-        _ => Color32::from_gray(110),
+    let color = if response.hovered() {
+        Color32::WHITE
+    } else {
+        theme::GOLD
     };
     let stroke = Stroke::new(1.3, color);
     let (painter, middle) = (ui.painter(), rect.center());
@@ -1108,29 +1253,19 @@ pub fn focus_mark(
     for side in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
         painter.line_segment([middle + side * 3.0, middle + side * 7.5], stroke);
     }
-    if on {
-        painter.circle_filled(middle, 1.6, color);
-    }
-    let hint = if on {
-        tr(
-            lang,
-            "Montrer de nouveau toutes les quêtes",
-            "Show all quests again",
-        )
-    } else {
-        tr(
-            lang,
-            "Ne montrer que cette quête sur la carte",
-            "Show only this quest on the map",
-        )
-    };
+    painter.circle_filled(middle, 1.6, color);
+    let hint = tr(
+        lang,
+        "Seule quête montrée sur la carte : les remontrer toutes",
+        "The only quest shown on the map: show them all again",
+    );
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(hint)
 }
 
-/// Œil, barré si la quête est masquée.
-pub fn eye_button(ui: &mut egui::Ui, hidden: bool) -> egui::Response {
+/// Œil barré d'une quête masquée.
+pub fn eye_button(ui: &mut egui::Ui) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(EYE, Sense::click());
     let color = if response.hovered() {
         Color32::WHITE
@@ -1151,10 +1286,8 @@ pub fn eye_button(ui: &mut egui::Ui, hidden: bool) -> egui::Response {
     painter.add(Shape::line(arc(-1.0), stroke));
     painter.add(Shape::line(arc(1.0), stroke));
     painter.circle_filled(middle, 1.8, color);
-    if hidden {
-        let slash = Vec2::new(5.5, -5.5);
-        painter.line_segment([middle - slash, middle + slash], stroke);
-    }
+    let slash = Vec2::new(5.5, -5.5);
+    painter.line_segment([middle - slash, middle + slash], stroke);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -1351,8 +1484,10 @@ pub fn mark_button(text: RichText) -> egui::Button<'static> {
     egui::Button::new((space, text))
 }
 
-pub fn mark_place(button: &egui::Response) -> egui::Rect {
-    let at = button.rect.left_center() + Vec2::new(15.0, 0.0);
+/// Place du dessin : la marge d'un bouton est plus petite dans un menu.
+pub fn mark_place(ui: &egui::Ui, button: &egui::Response) -> egui::Rect {
+    let margin = ui.spacing().button_padding.x;
+    let at = button.rect.left_center() + Vec2::new(margin + 7.0, 0.0);
     egui::Rect::from_center_size(at, Vec2::splat(15.0))
 }
 

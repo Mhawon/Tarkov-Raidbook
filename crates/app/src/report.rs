@@ -2,26 +2,30 @@
 //! disent ni si le joueur est mort, ni ce qu'il a fait ; il coche, l'outil reporte.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui::{self, RichText};
-use tmo_core::{Dataset, GameMode, Lang, Objective, Profile, Quest, QuestState};
+use tmo_core::{Dataset, GameMode, Lang, Objective, Profile, Quest, QuestState, Raid, Side, now};
 
 use crate::dossier::section;
 use crate::overlay::wake;
 use crate::quest_card::{Card, Mark, quest_color, state_box, trader_icon};
+use crate::raids;
 use crate::settings::Pending;
 use crate::state::Shared;
 use crate::text::tr;
 use crate::theme;
 use crate::tiles::Tiles;
-use crate::widgets::primary;
+use crate::widgets::{choice, primary};
 
 /// Progression au début de la partie, pour savoir ce qui a changé.
 #[derive(Clone)]
 pub struct Start {
     pub mode: GameMode,
     pub at: Instant,
+    /// Heure du début, en millisecondes depuis 1970.
+    pub date: u64,
     /// Cartes déjà quittées par un transit, puis celle de la fin.
     pub maps: Vec<String>,
     quests: BTreeMap<String, QuestState>,
@@ -35,6 +39,7 @@ impl Start {
         Self {
             mode,
             at: Instant::now(),
+            date: now(),
             maps: Vec::new(),
             quests: quests.map(|(id, q)| (id.clone(), q.state)).collect(),
             objectives: objectives.map(|(id, _)| id.clone()).collect(),
@@ -45,7 +50,8 @@ impl Start {
 #[derive(Clone)]
 pub struct Report {
     pub start: Start,
-    pub minutes: u64,
+    /// En Scav, aucune quête n'avance.
+    pub side: Option<Side>,
     /// Lignes dont le choix par défaut a été inversé.
     pub flipped: BTreeSet<String>,
 }
@@ -82,6 +88,9 @@ impl Report {
         profile: &Profile,
         pending: &Pending,
     ) -> Vec<Line<'a>> {
+        if self.side == Some(Side::Scav) {
+            return Vec::new();
+        }
         let maps = data.game.maps.iter();
         let maps: Vec<_> = maps
             .filter(|m| self.start.maps.contains(&m.normalized_name))
@@ -137,8 +146,9 @@ impl Report {
             .collect()
     }
 
+    /// Rien à confirmer : le rapport ne pose aucune question.
     pub fn is_empty(&self, data: &Dataset, profile: &Profile, pending: &Pending) -> bool {
-        self.lines(data, profile, pending).is_empty() && self.changes(data, profile).is_empty()
+        self.lines(data, profile, pending).is_empty()
     }
 }
 
@@ -182,36 +192,41 @@ pub fn show(
         tr(lang, "Rapport de partie", "Raid report"),
         24.0,
     ));
-    let names = report.start.maps.iter().filter_map(|name| {
-        let map = data.game.maps.iter().find(|m| m.normalized_name == *name);
-        map.map(|m| m.name.as_str())
+    let fallback = Arc::new(Raid {
+        at: report.start.date,
+        maps: report.start.maps.clone(),
+        side: report.side,
+        ..Raid::default()
     });
-    let maps = names.collect::<Vec<_>>().join(", ");
-    let text = format!("{maps}, {} min", report.minutes);
-    ui.label(RichText::new(text).color(theme::MUTED));
-    ui.add_space(6.0);
+    let raid = shared.lock().ended_raid().cloned().unwrap_or(fallback);
+    // Hauteur des boutons, pour que le texte soit à mi-hauteur.
+    ui.spacing_mut().interact_size.y = 27.0;
     ui.horizontal(|ui| {
-        let hint = tr(
-            lang,
-            "Valider tout ce qui est coché",
-            "Complete everything ticked",
-        );
-        let survived = primary(tr(lang, "Partie réussie", "Raid survived"));
-        if ui.add(survived).on_hover_text(hint).clicked() {
-            shared.close_report(true);
+        ui.label(RichText::new(raids::maps(data, &raid)).color(theme::MUTED));
+        ui.add_space(8.0);
+        let mut side = raid.side;
+        let sides = [(Some(Side::Pmc), "PMC"), (Some(Side::Scav), "Scav")];
+        choice(ui, &mut side, &sides);
+        if side != raid.side
+            && let Some(side) = side
+        {
+            shared.lock().correct_side(side);
             wake(ui.ctx());
         }
-        let hint = tr(
-            lang,
-            "Mort ou porté disparu : ne valider, parmi ce qui est coché, que ce qui reste acquis \
-             sans s'extraire",
-            "Dead or missing: of what is ticked, only complete what counts without extracting",
-        );
-        let lost = ui.button(tr(lang, "Partie perdue", "Raid lost"));
-        if lost.on_hover_text(hint).clicked() {
-            shared.close_report(false);
-            wake(ui.ctx());
+    });
+    ui.add_space(6.0);
+    raids::headline(ui, lang, &raid);
+    ui.add_space(8.0);
+    let ask = !lines.is_empty() || !pending.is_empty() && raid.side != Some(Side::Scav);
+    ui.horizontal(|ui| {
+        if !ask {
+            if ui.add(primary(tr(lang, "Fermer", "Close"))).clicked() {
+                shared.lock().report = None;
+                wake(ui.ctx());
+            }
+            return;
         }
+        card.raid_answers(ui);
         let hint = tr(
             lang,
             "Fermer sans rien changer ; ce qui est en attente le reste",
@@ -276,6 +291,8 @@ pub fn show(
                     step_line(ui, shared, card, line, lang);
                 }
             }
+            // Après ce qui demande une réponse.
+            raids::details(ui, lang, &raid);
         });
 }
 

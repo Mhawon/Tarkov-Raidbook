@@ -20,7 +20,6 @@ use crate::state::{Focus, Wiki};
 use crate::text::{tr, trader_name};
 use crate::theme::{self, BONE, BRIGHT, CYAN, EDGE, GOLD, GREEN, MUTED, RED};
 use crate::tiles::{Image, sheets};
-use crate::tree::Graph;
 use crate::widgets::cell;
 
 /// Illustration du jeu, à sa taille : agrandie, elle serait floue.
@@ -67,7 +66,6 @@ impl Dashboard {
             .id_salt(&quest.id)
             .auto_shrink(false)
             .show(ui, |ui| {
-                self.backdrop(ui, quest);
                 let frame = Frame::new().inner_margin(Margin::same(MARGIN as i8));
                 frame.show(ui, |ui| {
                     ui.set_max_width(ui.available_width().min(1080.0));
@@ -103,20 +101,6 @@ impl Dashboard {
         if next.is_some() {
             self.selected = next;
             ui.ctx().request_repaint();
-        }
-    }
-
-    /// L'illustration, étirée et assombrie, derrière le titre.
-    fn backdrop(&mut self, ui: &mut egui::Ui, quest: &Quest) {
-        let size = Vec2::new(ui.available_width(), PICTURE.y + MARGIN * 2.0 + 60.0);
-        let area = egui::Rect::from_min_size(ui.cursor().min, size);
-        let Some(url) = &quest.image else { return };
-        if let Image::Ready(texture, real) = self.tiles.image(url) {
-            let uv = theme::cover(real, size);
-            let tint = Color32::from_gray(58);
-            ui.painter().image(texture, area, uv, tint);
-            let clear = Color32::TRANSPARENT;
-            theme::fade(ui.painter(), area, clear, theme::GROUND);
         }
     }
 
@@ -180,29 +164,14 @@ impl Dashboard {
                 let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 12.0), Sense::hover());
                 theme::segments(ui.painter(), bar, &marks);
                 let ctx = ui.ctx().clone();
-                let mut tree = false;
                 let card = self.card(&ctx, view);
                 ui.horizontal_wrapped(|ui| {
                     card.quest_buttons(ui, shown);
-                    if let Some(url) = &quest.wiki
-                        && ui.button("Wiki").clicked()
-                    {
-                        ctx.open_url(egui::OpenUrl::new_tab(url));
-                    }
-                    let text = tr(lang, "Arbre", "Tree");
-                    if view.rules.linked(quest) && ui.button(text).clicked() {
-                        tree = true;
-                        ctx.request_repaint();
-                    }
-                    if matches!(shown.status, Status::Taken | Status::Available) {
-                        card.focus_button(ui, quest);
-                    }
-                    card.hide_button(ui, quest);
+                    card.show_button(ui, view.data, quest);
+                    card.focus_button(ui, quest);
+                    card.more(ui, shown);
                 });
                 card.conditions(ui, shown);
-                if tree {
-                    self.graph = Some(Graph::new(quest.id.clone()));
-                }
             });
         });
     }

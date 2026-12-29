@@ -11,10 +11,31 @@ use serde_json::value::RawValue;
 use crate::api::{Error, Fetcher, Lang};
 use crate::cache::Store;
 use crate::dataset::{Dataset, fetch, join};
+use crate::foes::{Foe, foes};
 use crate::game::{GameData, NeedKind, Pos, Quest, Stack, Texts, items, position, text};
+use crate::gear::{Cover, Specs, specs};
 
 const KEYCARD: &str = "5c164d2286f774194c5e69fa";
 const MAP: &str = "567849dd4bdc2d150f8b456e";
+const AMMO: &str = "5485a8684bdc2da71d8b4567";
+const AMMO_BOX: &str = "543be5cb4bdc2deb348b4568";
+const THROWN: &str = "543be6564bdc2df4348b4568";
+/// Récompenses à ouvrir : elles répètent leur contenu.
+const LOOT_BOX: &str = "62f109593b54472778797866";
+const MOD: &str = "5448fe124bdc2da5018b4567";
+/// Catégories du jeu réunies dans chaque famille, la plus précise d'abord.
+const FAMILIES: [(&str, Shelf); 10] = [
+    ("5422acb9af1c889c16000029", Shelf::Weapons),
+    ("5447e1d04bdc2dff2f8b4567", Shelf::Weapons),
+    (MOD, Shelf::Mods),
+    ("543be5664bdc2dd4348b4569", Shelf::Meds),
+    ("543be6674bdc2df1348b4569", Shelf::Food),
+    ("5448eb774bdc2d0a728b4567", Shelf::Barter),
+    ("57bef4c42459772e8d35a53b", Shelf::Gear),
+    ("543be5f84bdc2dd4348b456a", Shelf::Gear),
+    ("566168634bdc2d144c8b456c", Shelf::Gear),
+    ("5447e0e74bdc2d3c308b4567", Shelf::Gear),
+];
 /// Quête « Collectionneur ».
 const COLLECTOR: &str = "5c51aac186f77432ea65c552";
 /// Au-delà, « n'importe quel soin » : l'objet n'est pas propre à la quête.
@@ -38,6 +59,8 @@ pub struct Sale {
     pub price: u64,
     /// Quête qui débloque la vente.
     pub quest: Option<String>,
+    /// Achats permis entre deux réassorts.
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,9 +79,22 @@ pub struct Item {
     pub flea: Option<u64>,
     /// Interdit au marché.
     pub no_flea: bool,
+    /// Niveau demandé pour l'acheter au marché.
+    pub flea_level: u32,
+    /// Valeur de base, celle que compte le cercle des cultistes.
+    pub base: u64,
+    /// Vaut toujours sa valeur de base : ni arme ni protection, dont les pièces comptent, ni
+    /// munitions, vendues à l'unité.
+    pub whole: bool,
     /// Meilleur marchand à qui le vendre.
     pub sell: Option<(String, u64)>,
     pub sales: Vec<Sale>,
+    /// Caractéristiques, pour ce qui se compare.
+    pub specs: Option<Specs>,
+    /// Liste où le ranger ; `All` s'il n'a sa place dans aucune.
+    pub shelf: Shelf,
+    /// Subdivision de cette liste.
+    pub drawer: Drawer,
     /// Noms réduits, pour la recherche.
     words: String,
 }
@@ -114,12 +150,36 @@ pub struct Use {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shelf {
     All,
+    /// Tenus à part : voir `Catalog::foes`.
+    Bosses,
+    /// Clés, cartes d'accès et plans.
     Keys,
-    /// Cartes d'accès et plans.
-    Cards,
+    /// Munitions et grenades.
+    Ammo,
+    Weapons,
+    Mods,
+    Armor,
+    Gear,
+    Meds,
+    Food,
+    Barter,
     Quests,
     Collector,
     Hideout,
+}
+
+/// Subdivision d'une liste.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Drawer {
+    None,
+    Group(Group),
+    Caliber(String),
+    Grenade,
+    /// Boîtes, fusées et projectiles de lance-grenades.
+    OtherAmmo,
+    Cover(Cover),
+    /// Catégorie du jeu, par identifiant.
+    Category(String),
 }
 
 #[derive(Debug, Default)]
@@ -142,6 +202,12 @@ pub struct Catalog {
     pages: HashMap<String, usize>,
     /// Quête dont une page du wiki parle.
     quests: HashMap<String, String>,
+    /// Noms des catégories du jeu.
+    categories: HashMap<String, String>,
+    /// Niveau qui ouvre le marché ; 0 s'il est inconnu.
+    pub flea_level: u32,
+    /// Boss, groupes spéciaux et gardes.
+    pub foes: Vec<Foe>,
 }
 
 /// Objets par morceaux : tout décoder d'un coup prendrait des centaines de mégaoctets.
@@ -155,6 +221,12 @@ struct Raw<'a> {
 struct RawItems<'a> {
     #[serde(borrow)]
     items: HashMap<String, &'a RawValue>,
+    #[serde(default, rename = "itemCategories")]
+    categories: Value,
+    #[serde(default, rename = "armorMaterials")]
+    materials: Value,
+    #[serde(default, rename = "fleaMarket")]
+    flea: Value,
 }
 
 pub fn load_catalog(
@@ -218,13 +290,20 @@ impl Catalog {
         let raw: Raw = serde_json::from_slice(bodies[0])?;
         for value in raw.data.items.values() {
             let value: Value = serde_json::from_str(value.get())?;
-            catalog.items.extend(item(&value, texts, false));
+            let found = item(&value, texts, false, &raw.data.materials);
+            catalog.items.extend(found);
         }
+        for category in items(&raw.data.categories) {
+            if let (Some(id), Some(name)) = (text(&category["id"]), category["name"].as_str()) {
+                catalog.categories.insert(id, texts.get(name));
+            }
+        }
+        catalog.flea_level = number(&raw.data.flea["minPlayerLevel"], 0);
         let tasks: Value = serde_json::from_slice(bodies[2])?;
         let quest_items = items(&tasks["data"]["questItems"]);
         catalog
             .items
-            .extend(quest_items.filter_map(|v| item(v, texts, true)));
+            .extend(quest_items.filter_map(|v| item(v, texts, true, &Value::Null)));
         catalog.items.sort_by_cached_key(|i| simplify(&i.name));
         for (i, item) in catalog.items.iter().enumerate() {
             catalog.index.insert(item.id.clone(), i);
@@ -232,6 +311,7 @@ impl Catalog {
 
         let maps: Value = serde_json::from_slice(bodies[1])?;
         catalog.places(&maps["data"]);
+        catalog.foes = foes(&maps["data"], texts);
         catalog.name_pages(&maps["data"], texts, game);
         catalog.quest_uses(game);
 
@@ -455,8 +535,6 @@ impl Catalog {
     pub fn on_shelf(&self, item: &Item, shelf: Shelf) -> bool {
         match shelf {
             Shelf::All => true,
-            Shelf::Keys => item.group == Group::Key,
-            Shelf::Cards => matches!(item.group, Group::Card | Group::Map),
             Shelf::Quests => {
                 let asked = |u: &Use| u.choices <= CHOICES && u.quest != COLLECTOR;
                 item.group == Group::Quest || self.uses(&item.id).iter().any(asked)
@@ -466,7 +544,30 @@ impl Catalog {
                 let crafted = |c: &Craft| c.gives.id == item.id;
                 self.upgrades.contains_key(&item.id) || self.crafts.iter().any(crafted)
             }
+            shelf => item.shelf == shelf,
         }
+    }
+
+    /// Subdivisions d'une liste, avec leur nombre d'objets ; les plus fournies d'abord.
+    pub fn drawers(&self, shelf: Shelf) -> Vec<(Drawer, usize)> {
+        let mut kinds: Vec<(Drawer, usize)> = Vec::new();
+        // Les listes d'usages mêlent toutes les familles.
+        for item in self.items.iter().filter(|i| i.shelf == shelf) {
+            if shelf == Shelf::All || item.drawer == Drawer::None {
+                continue;
+            }
+            match kinds.iter_mut().find(|(kind, _)| *kind == item.drawer) {
+                Some((_, count)) => *count += 1,
+                None => kinds.push((item.drawer.clone(), 1)),
+            }
+        }
+        kinds.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        kinds
+    }
+
+    /// Nom d'une catégorie du jeu.
+    pub fn category(&self, id: &str) -> Option<&str> {
+        self.categories.get(id).map(String::as_str)
     }
 
     /// Objets d'une liste qui répondent à la recherche, les plus proches d'abord.
@@ -503,7 +604,7 @@ fn number(value: &Value, default: u32) -> u32 {
     value.as_u64().map_or(default, |n| n as u32)
 }
 
-fn item(v: &Value, texts: &Texts, quest: bool) -> Option<Item> {
+fn item(v: &Value, texts: &Texts, quest: bool, materials: &Value) -> Option<Item> {
     let is = |kind: &str| items(&v["types"]).any(|t| t == kind);
     // Une arme montée d'avance répète l'arme.
     if is("preset") {
@@ -533,6 +634,7 @@ fn item(v: &Value, texts: &Texts, quest: bool) -> Option<Item> {
             level: number(&s["minTraderLevel"], 1),
             price: s["priceRUB"].as_u64()?,
             quest: text(&s["taskUnlock"]),
+            limit: s["buyLimit"].as_u64().and_then(|n| n.try_into().ok()),
         })
     });
     let sell = items(&v["sellToTrader"])
@@ -544,6 +646,8 @@ fn item(v: &Value, texts: &Texts, quest: bool) -> Option<Item> {
         .map(simplify)
         .collect();
     words.dedup();
+    let specs = specs(v, materials);
+    let (shelf, drawer) = place(v, group, specs.as_ref());
     let about = v["description"].as_str().map(|k| texts.get(k));
     Some(Item {
         id,
@@ -559,10 +663,58 @@ fn item(v: &Value, texts: &Texts, quest: bool) -> Option<Item> {
             .filter(|n| *n > 0),
         flea: v["avg24hPrice"].as_u64().filter(|p| *p > 0),
         no_flea: is("noFlea"),
+        flea_level: number(&v["minLevelForFlea"], 0),
+        base: v["basePrice"].as_u64().unwrap_or(0),
+        whole: ![
+            "gun",
+            "armor",
+            "armorPlate",
+            "helmet",
+            "rig",
+            "ammo",
+            "ammoBox",
+        ]
+        .iter()
+        .any(|kind| is(kind)),
         sell: sell.max_by_key(|(_, price)| *price),
         sales: sales.collect(),
+        specs,
+        shelf,
+        drawer,
         words: words.join("\n"),
     })
+}
+
+/// Liste et subdivision où ranger un objet.
+fn place(v: &Value, group: Group, specs: Option<&Specs>) -> (Shelf, Drawer) {
+    match specs {
+        Some(Specs::Ammo(ammo)) => return (Shelf::Ammo, Drawer::Caliber(ammo.caliber.clone())),
+        Some(Specs::Grenade(_)) => return (Shelf::Ammo, Drawer::Grenade),
+        Some(Specs::Armor(armor)) => return (Shelf::Armor, Drawer::Cover(armor.cover)),
+        None => {}
+    }
+    match group {
+        Group::Key | Group::Card | Group::Map => return (Shelf::Keys, Drawer::Group(group)),
+        Group::Quest => return (Shelf::All, Drawer::None),
+        Group::Other => {}
+    }
+    // De la plus précise à la plus large.
+    let chain: Vec<&str> = items(&v["categories"]).filter_map(Value::as_str).collect();
+    if chain.contains(&LOOT_BOX) {
+        return (Shelf::All, Drawer::None);
+    }
+    if [AMMO, AMMO_BOX, THROWN].iter().any(|c| chain.contains(c)) {
+        return (Shelf::Ammo, Drawer::OtherAmmo);
+    }
+    for (root, shelf) in FAMILIES {
+        if let Some(at) = chain.iter().position(|c| *c == root) {
+            // Le premier niveau des accessoires (« essentiel », « fonctionnel ») ne dit rien.
+            let below = if root == MOD { 2 } else { 1 };
+            let kind = chain[at.saturating_sub(below)];
+            return (shelf, Drawer::Category(kind.to_owned()));
+        }
+    }
+    (Shelf::All, Drawer::None)
 }
 
 /// Minuscules sans accents ni ponctuation : « RB-VO » se trouve avec « rbvo ».
@@ -654,8 +806,8 @@ mod tests {
             assert_eq!(found(query, Shelf::All), ["k"], "{query}");
         }
         assert_eq!(found("", Shelf::All).len(), 4);
-        assert_eq!(found("", Shelf::Keys), ["k"]);
-        assert_eq!(found("", Shelf::Cards), ["c"]);
+        assert_eq!(found("", Shelf::Keys), ["k", "c"]);
+        assert_eq!(catalog.drawers(Shelf::Keys).len(), 2);
         assert_eq!(found("", Shelf::Hideout), ["o"]);
         assert_eq!(found("", Shelf::Quests), ["o", "k", "w"]);
         assert!(found("zzz", Shelf::All).is_empty());

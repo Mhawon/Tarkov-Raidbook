@@ -1,7 +1,9 @@
 //! Contrôle du catalogue et des pages du wiki sur les vraies données :
 //! `cargo run --release -p tmo-core --example items -- <cache> rb-vo`
 
-use tmo_core::{Block, Client, GameMode, INSIDE, Kind, Lang, Shelf, Store, article, door_images};
+use tmo_core::{
+    Block, Client, GameMode, INSIDE, Kind, Lang, Part, Shelf, Store, article, door_images,
+};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -14,12 +16,40 @@ fn main() {
     println!("{} objets en {:?}", catalog.items.len(), start.elapsed());
     for shelf in [
         Shelf::Keys,
-        Shelf::Cards,
+        Shelf::Ammo,
+        Shelf::Weapons,
+        Shelf::Mods,
+        Shelf::Armor,
+        Shelf::Gear,
+        Shelf::Meds,
+        Shelf::Food,
+        Shelf::Barter,
         Shelf::Quests,
         Shelf::Collector,
         Shelf::Hideout,
     ] {
         println!("{shelf:?} : {}", catalog.search("", shelf).len());
+        println!("    {:?}", catalog.drawers(shelf));
+    }
+    for foe in &catalog.foes {
+        let parts = [
+            Part::Head,
+            Part::Face,
+            Part::Chest,
+            Part::Stomach,
+            Part::LeftArm,
+        ];
+        let parts = parts.map(|p| (foe.health(p), foe.shield(&catalog, p).map(|s| s.class)));
+        println!(
+            "{} ({}) {parts:?} avec {:?}, chez {:?}",
+            foe.name, foe.id, foe.guards, foe.leaders
+        );
+    }
+    // À comparer aux tableaux connus.
+    for item in &catalog.items {
+        if let (Some(specs), true) = (&item.specs, item.name.contains("M855") || query == "specs") {
+            println!("{} : {specs:?}", item.name);
+        }
     }
     for item in catalog.search(&query, Shelf::All).into_iter().take(3) {
         let item = &catalog.items[item];

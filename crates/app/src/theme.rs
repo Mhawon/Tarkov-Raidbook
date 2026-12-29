@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
-    Mesh, Pos2, Rect, RichText, Shape, Stroke, StrokeKind, TextStyle, Theme, Vec2, ecolor::Rgba,
+    Mesh, Pos2, Rect, RichText, Shape, Stroke, StrokeKind, TextStyle, Theme, Vec2,
 };
 
 use crate::quest_card::Mark;
@@ -31,6 +31,11 @@ pub const CYAN: Color32 = Color32::from_rgb(95, 196, 219);
 pub const GOLD: Color32 = Color32::from_rgb(226, 182, 92);
 pub const GREEN: Color32 = Color32::from_rgb(143, 190, 110);
 pub const RED: Color32 = Color32::from_rgb(214, 98, 82);
+
+/// Colonnes et bandeaux des pages : l'image du fond se devine à travers.
+pub fn veil() -> Color32 {
+    Color32::from_rgba_unmultiplied(15, 21, 22, 170)
+}
 
 /// Fond des cadres posés sur la carte.
 pub fn glass() -> Color32 {
@@ -163,13 +168,6 @@ pub fn fade(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) 
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     painter.add(Shape::mesh(mesh));
-}
-
-/// Lueur froide en haut de page, comme sur l'écran de chargement.
-pub fn haze(painter: &egui::Painter, rect: Rect) {
-    let area = Rect::from_min_size(rect.min, Vec2::new(rect.width(), rect.height().min(260.0)));
-    let glow = Color32::from(Rgba::from(CYAN) * 0.045 + Rgba::from(GROUND));
-    fade(painter, area, glow, GROUND);
 }
 
 /// Partie d'une image qui remplit un cadre sans la déformer.

@@ -13,15 +13,69 @@ Le jeu doit être en mode **fenêtré sans bordure** : en plein écran exclusif,
 |---|---|
 | Afficher / masquer la carte | `F3` (modifiable) |
 | Verrouiller / déverrouiller la fenêtre | `F4` (modifiable), ou le cadenas |
+| Cacher / remontrer les prix | `F2` (modifiable), si l'option est activée |
 | Zoom, déplacement | molette, glisser |
 | Changer d'étage | boutons à droite, ou `Page préc.` / `Page suiv.` |
 | Voir une quête | clic sur un marqueur ou sur un nom dans la liste |
 
-### Objets et besoins
+### Clic droit
 
-- **Objets** : recherche en français ou en anglais, sans se soucier des tirets ni des accents (« rbvo »). Une clé montre sa porte, ce qu'il y a derrière et où la trouver ; « Voir sur la carte » l'épingle sur la grande carte. Les textes du wiki sont en anglais, sauf les noms et les phrases courantes.
+Les actions rares sont dans un menu, au clic droit :
+
+- **une quête**, dans la liste, l'arbre, ou sur la carte : l'accepter ou la valider, la voir sur la carte, ne montrer qu'elle, la masquer, son arbre, sa page du wiki. Le bouton « … » de son dossier ouvre le même menu ;
+- **un repère de la carte** : masquer ce type de repère, ce boss ou ces conteneurs ; ouvrir la fiche de la clé d'une porte ;
+- **le fond de la carte** : voir toute la carte, choisir ce qui est affiché, effacer le trajet, remettre les quêtes masquées ;
+- **un objet** de l'encyclopédie : ses endroits sur la carte, suivre son prix, sa page du wiki ;
+- **une partie** de l'historique : corriger le camp ou l'issue, la retirer.
+
+### Encyclopédie et besoins
+
+- **Encyclopédie** : catégories en haut (clés, munitions, quêtes, armes…), puis subdivisions, puis recherche en français ou en anglais, sans se soucier des tirets ni des accents (« rbvo »). Une clé montre sa porte, ce qu'il y a derrière et où la trouver ; « Voir sur la carte » l'épingle sur la grande carte. Les textes du wiki sont en anglais, sauf les noms et les phrases courantes.
+- **Boss** (dans l'encyclopédie) : la silhouette du jeu donne la santé et la classe de protection de chaque partie du corps, et le nombre de tirs pour tuer en ne touchant qu'elle, avec la balle choisie à droite. Cliquer sur une partie classe les balles, la meilleure de chaque calibre. La tête et le torse tuent à zéro ; ailleurs, les dégâts en trop passent au reste du corps, multipliés par 0,49 (bras), 0,7 (jambes) ou 1,05 (ventre). C'est une estimation, pour la tenue habituelle et sans compter l'usure de la protection. Suivent les cartes où il vient, avec sa chance, et son équipement. Les gardes ont aussi leur fiche.
+- **Munitions** et **Protections** s'ouvrent sur un tableau. Un clic sur un titre de colonne trie, un clic sur une ligne ouvre la fiche. Pour les munitions, choisir un calibre : trois cases donnent celle qui perce le mieux, celle qui blesse le plus sans protection et la meilleure en vente au niveau actuel. Les colonnes 1 à 6 sont la chance de percer une protection neuve de cette classe au premier tir ; c'est une estimation, le jeu ne publie pas sa formule. « Résistance » est la durabilité rapportée au matériau : à durabilité égale, l'aramide tient plus longtemps que la céramique. Les prix grisés demandent un niveau ou une quête de plus.
 - **Besoins** : tout ce que demandent les quêtes en cours, disponibles, ou toutes celles à venir, additionné. Les objets déjà en réserve se comptent à la main, comme dans l'arbre.
 - Sur la carte, survoler une porte à clé affiche sa photo ; un clic l'agrandit et donne accès à la fiche de la clé.
+
+## Prix en jeu
+
+Désactivé par défaut : « Réglages », « Prix », « Prix des objets ». Ensuite, inspecter un objet dans le jeu ouvre une petite fenêtre avec son prix ; elle se ferme quand l'objet n'est plus inspecté.
+
+- Le meilleur marchand (en vert s'il donne au moins autant que le marché), le marché, le prix par case, la moyenne sur 24 heures, et le min et le max sur 24, 48 et 72 heures. Les prix du marché ne comptent pas sa commission.
+- La punaise garde les prix affichés, jusqu'au prochain objet inspecté ; ✕ ferme la fenêtre. Un clic sur l'image de l'objet ouvre sa fiche dans le tableau de bord.
+- La fenêtre se déplace en la faisant glisser. Ne pas la poser sur le nom de l'objet inspecté, qui ne serait plus lisible.
+- `F2` (modifiable) cache ou remontre les prix. Cachés, l'écran n'est plus lu.
+- Si le nom lu peut convenir à plusieurs objets, tous sont proposés.
+
+Les prix viennent de tarkov.dev, pour le mode de jeu choisi (PvP ou PvE), et sont renouvelés toutes les 15 minutes. Ce sont des relevés, pas les offres du moment. L'écran n'est lu que si le jeu est au premier plan ; l'image n'est ni enregistrée ni envoyée. Un filtre d'image ou le HDR peuvent empêcher la lecture.
+
+## Marché
+
+Prix de tarkov.dev pour le mode de jeu choisi, renouvelés toutes les 15 minutes. Chaque ligne donne l'âge du relevé. Un clic ouvre la fiche de l'objet, l'étoile le suit.
+
+- **Tendances** : plus fortes hausses et baisses du prix moyen sur 48 heures. Les variations absurdes (plus de 5 fois) et les armes montées sont écartées.
+- **Bonnes affaires** : objets qu'un marchand rachète plus cher que l'offre la plus basse, et offres au moins 30 % sous le prix moyen. L'offre peut être déjà partie.
+- « Offres » et « Prix moyen » règlent le minimum pour entrer dans ces classements. Avec peu d'offres, un prix ne veut pas dire grand-chose.
+- **Suivis** : courbe sur 7 jours et alerte sous un prix choisi. Le nombre d'alertes atteintes s'affiche à côté de « Marché », dans la barre du bas ; il n'y a ni son ni message par-dessus le jeu. PvP et PvE ont chacun leurs objets suivis.
+- **Coût des quêtes** : ce qu'il reste à acheter, au prix moyen, sans ce qui doit être trouvé en partie ni ce qui est déjà réuni dans « Besoins ».
+
+## Planque
+
+- À gauche, toutes les constructions, avec leur niveau et ce qui manque pour le suivant.
+- **Lecture dans le jeu** : hors partie, ouvrir la planque et la parcourir. Les pastilles visibles sont lues toutes seules : dessin, niveau, ou cadenas. Celles qui sont cachées par une autre ou hors de l'écran gardent leur niveau ; déplacer la vue suffit. Se désactive dans les réglages, « Niveaux de la planque ».
+- **À la main** : « - » et « + » dans la fiche. Les constructions qu'un niveau demandait sont relevées aussi. Le mur abîmé n'est pas toujours visible dans le jeu : il se règle ainsi.
+- **Pour le niveau suivant** : objets, argent, autres constructions, niveaux de marchands, compétences et durée. L'outil ne connaît ni l'argent ni les compétences : ils sont seulement rappelés.
+- **C'est construit** : passe au niveau suivant et retire les objets utilisés de ceux réunis.
+- **Tous les prochains niveaux** : les mêmes objets, additionnés. Le nombre réuni est le même que dans la page « Besoins ».
+
+## Cultistes
+
+Le cercle des cultistes de la planque, d'après le wiki.
+
+- **Recettes spéciales** : objets donnés, durée, objets reçus. Le cercle à cocher retient celles qui sont faites ; la flèche en boucle marque celles qui peuvent se refaire. « Rentables d'abord » classe selon l'écart entre ce que valent les objets reçus et donnés, quand les deux sont connus et sans tirage au sort.
+- **Sacrifice de 14 h** : combinaisons de 5 objets au plus, les moins chères pour atteindre 350 001 ₽ de valeur. C'est la valeur de base des objets qui compte, pas leur prix au marché. « Objets de quête » vise 400 000 ₽ : une chance sur quatre de recevoir des objets demandés par les quêtes en cours et la planque.
+- Les prix sont ceux du marché (moyenne sur 24 heures) ou d'un marchand, au niveau atteint par le personnage. La croix écarte un objet et propose autre chose.
+- « Amulette sacrée » compte ses 15 % de valeur en plus ; elle s'use à chaque sacrifice, et son prix n'est pas compté.
+- Armes, protections et munitions sont laissées de côté : leur valeur dépend des pièces, de l'état ou du nombre. Les seuils et les chances viennent des joueurs, le jeu ne les publie pas.
 
 ## Profil
 
@@ -39,13 +93,14 @@ Au premier lancement, le setup tient en trois étapes :
 
 - « Personnage » règle ensuite le niveau, la faction, et le niveau et la réputation de chaque marchand.
 - Le dossier d'une quête réunit objectifs, aperçu de la carte, objets à emmener, récompenses et images du wiki.
-- L'arbre s'ouvre par le bouton à droite de chaque quête, ou « Arbre » dans son dossier : prérequis à gauche, suites à droite, récompenses en icônes sur chaque quête (cadre doré : mis en vente chez un marchand). Glisser pour se déplacer, molette pour zoomer ; un clic sur une quête la met au centre, un second ouvre son dossier. Une quête sans prérequis montre ses « Conditions » : niveau, réputation, ou nombre de quêtes à finir chez le marchand ; les survoler liste les quêtes qui comptent. Le bouton est absent quand il n'y a vraiment rien à montrer. En bas, le total de la ligne.
+- L'arbre s'ouvre par un clic droit sur une quête, ou par le menu « … » de son dossier : prérequis à gauche, suites à droite, récompenses en icônes sur chaque quête (cadre doré : mis en vente chez un marchand). Glisser pour se déplacer, molette pour zoomer ; un clic sur une quête la met au centre, un second ouvre son dossier. Une quête sans prérequis montre ses « Conditions » : niveau, réputation, ou nombre de quêtes à finir chez le marchand ; les survoler liste les quêtes qui comptent. Le bouton est absent quand il n'y a vraiment rien à montrer. En bas, le total de la ligne.
 - À droite de l'arbre, de quoi accomplir la quête : avancement, objectifs, et objets à réunir, pour elle et ses prérequis ou pour toute la ligne. Les objets déjà en réserve se comptent à la main ; valider une quête retire ceux qu'elle a consommés.
 - En haut, les marchands avec leur niveau, leur réputation et le nombre de quêtes prises ; un clic filtre la liste : **prises**, **disponibles**, **verrouillées**, **terminées**. « À confirmer » : la quête dépend d'une condition absente des données publiques.
+- En dessous, le type : **éliminer**, **récolter**, **poser** (cacher un objet ou poser une balise), **explorer**, **armes** (à assembler), **autres**. Il se combine avec l'état et le marchand ; un second clic le retire. Une quête qui mêle plusieurs sortes d'étapes est dans chaque type.
 - Dans le jeu, les quêtes d'un marchand s'ouvrent par petits groupes : il faut en finir plusieurs de son niveau actuel, ou atteindre le niveau suivant. L'outil fait ce compte d'après le profil.
 - Le niveau d'un marchand se calcule d'après sa réputation et le niveau du joueur. La réputation augmente avec chaque quête rendue et reste « estimée » tant qu'elle n'est pas corrigée avec la valeur du jeu. Le gain des dernières 24 heures est affiché.
-- L'œil d'une quête ou d'un marchand les masque de la carte. Le viseur d'une quête fait l'inverse : la carte ne montre plus qu'elle.
-- Dans une quête : « Prise », « Pas prise », « Échouée », « Rouvrir », et ce qui manque pour la prendre. « Prise » marque aussi ses prérequis.
+- « Voir sur la carte » ouvre la carte sur la quête. « Ne montrer qu'elle », au clic droit, n'y laisse qu'elle.
+- Dans une quête : « Marquer comme prise » (ses prérequis aussi), « C'est fait », « Rouvrir », et ce qui manque pour la prendre. Le menu « … » contient le reste : arbre, page du wiki, masquer de la carte, échouée, retirer des quêtes prises.
 - Un profil par mode de jeu, dans `%LOCALAPPDATA%\TarkovRaidbook\profiles`, avec 14 copies de secours journalières et une avant chaque import.
 
 ## Lire les quêtes dans le jeu
@@ -55,24 +110,45 @@ L'étape « Lecture » du setup, ou plus tard « Relire les quêtes à l'écran 
 1. Lancer la lecture, puis ouvrir « Marchands » dans le jeu, onglet « Quêtes », avec « Voir complétées » coché et « Voir verrouillées » décoché. Les quêtes verrouillées, en rouge, sont ignorées si elles sont affichées, mais elles allongent la liste.
 2. Faire défiler lentement la liste de chaque marchand. Un petit panneau compte les quêtes lues.
 3. Ouvrir ensuite « Personnage » dans le jeu, onglet « Quêtes », « Annexes », et faire défiler toute la liste. Elle contient toutes les quêtes acceptées, y compris celles du conducteur du BTR et de Lightkeeper, qui n'ont pas de page chez les marchands.
-4. Revenir à l'outil et choisir « Vérifier ». Rien n'est enregistré avant la fin de cette dernière étape, et l'ancien profil est gardé en copie.
+4. Facultatif : dans « Histoire », ouvrir chaque chapitre l'un après l'autre (voir plus bas).
+5. Revenir à l'outil et choisir « Vérifier ». Rien n'est enregistré avant la fin de cette dernière étape, et l'ancien profil est gardé en copie.
 
 L'écran n'est lu que pendant cette lecture, hors partie, et si le jeu est au premier plan. Les images ne sont ni enregistrées ni envoyées. Une liste vue en partie suffit : seules les quêtes lues, et leurs prérequis, changent.
+
+## Chapitres de l'histoire
+
+La case « Histoire », à côté des marchands dans la page « Quêtes », montre les chapitres. « Avancement » donne les étapes à faire, les facultatives et le journal des étapes passées ; « Guide » donne la page du wiki, une partie à la fois.
+
+Les journaux du jeu et tarkov.dev ne donnent pas l'avancement de l'histoire : il est relevé à l'écran.
+
+1. Choisir « Histoire », puis « Lire dans le jeu ».
+2. Dans le jeu, ouvrir « Personnage », onglet « Quêtes », puis « Histoire ».
+3. Cliquer sur un chapitre, puis sur l'icône de liste à droite de ses objectifs pour déplier toutes les étapes. Faire défiler lentement jusqu'en bas, puis passer au chapitre suivant.
+4. Revenir à l'outil et choisir « Terminer ». Chaque chapitre est enregistré dès qu'il est lu.
+
+- Relire un chapitre le met à jour ; ce qui n'est pas à l'écran reste tel quel.
+- Une case se corrige d'un clic. « … » marque le chapitre terminé, ou efface ce qui a été lu.
+- Les étapes gardent les mots du jeu, qui les affiche parfois en anglais.
+- Tiret rouge : étape laissée de côté. Croix rouge : étape échouée.
+- Le guide est en anglais. Une étape que le jeu affiche aussi en anglais a un bouton « Guide » qui ouvre la bonne partie. « Toutes les étapes », à la fin du sommaire, dévoile la suite.
 
 ## Quêtes et fin de partie
 
 - Sur la carte, `Q` replie ou déplie les noms des quêtes ; un clic sur un nom ou un marqueur ouvre la fiche.
-- **Valider la quête** : tout ce qui reste est acquis dès que c'est fait (repérer, marquer, poser, éliminer). Validation immédiate, avec « Annuler ».
-- **Pré-valider** : il faut encore sortir ou remettre un objet. La quête reste en attente, même après un redémarrage, jusqu'à « Partie réussie » (tout valider) ou « Partie perdue » (tout oublier). La liste « En attente » range les étapes sous leur quête ; un clic sur un nom ou une étape l'affiche sur la bonne carte.
+- **C'est fait** : la quête est validée tout de suite, avec « Annuler », si rien ne dépend de l'extraction. Sinon elle attend la fin de la partie, même après un redémarrage.
+- **Sortie réussie ?** : une fois la partie finie, la même question est posée sur la carte et dans le tableau de bord. « Oui, extrait » valide ce qui attendait, « Non, mort » l'oublie. En attendant, « En attente de l'extraction » range les étapes sous leur quête ; un clic sur un nom ou une étape l'affiche sur la bonne carte.
 - Un point de quête montre l'objet à poser ou à trouver, sinon la clé ou l'arme demandée.
 - En haut à gauche, les objets à emmener pour les quêtes de la carte : clés, objets à poser, armes. La flèche à gauche les replie. Un « + » signale que d'autres objets conviennent.
-- Barre du haut : la carte, « Affichage » (plan ou satellite, quêtes montrées, calques, opacité), « Tableau de bord », « Verrouiller », ⟳, ⚙ et la croix. Quand la fenêtre est étroite, les libellés deviennent des symboles.
+- Barre du haut : la carte, « Affichage », « Tableau de bord », « Verrouiller », ⟳, ⚙ et la croix. Quand la fenêtre est étroite, les libellés deviennent des symboles.
 - Une quête à plusieurs endroits a un numéro et un nom court par endroit, sur la carte comme dans la liste. Les points d'un même objectif ont le même numéro. Zoomer fait apparaître les noms qui manquent de place.
-- Masquer des quêtes : dans le tableau de bord, l'œil à côté du nom d'un marchand masque ou montre toutes les siennes ; celui d'une quête ne masque qu'elle. Une quête masquée n'est plus sur la carte ni dans les objets à emmener. Masquée seule, elle reste estompée dans la liste de la carte, où son œil barré la réaffiche.
-- N'en montrer qu'une : le viseur à côté de son nom, sur la carte ou dans le tableau de bord. Ses points et ses objets restent seuls ; un second clic, ou « Montrer toutes les quêtes », remet les autres. Elles reviennent aussi quand la quête est terminée.
+- Masquer une quête : « Masquer de la carte », au clic droit ou dans son menu « … ». Elle n'est plus sur la carte ni dans les objets à emmener ; elle reste estompée dans la liste de la carte, où son œil barré la remet.
+- N'en montrer qu'une : « Ne montrer qu'elle », au clic droit sur la quête, sur la carte ou dans le tableau de bord. Un viseur doré la signale. Ses points et ses objets restent seuls ; un clic sur ce viseur, ou « Montrer toutes les quêtes », remet les autres. Elles reviennent aussi quand la quête est terminée.
 - ⟳ resynchronise : progression TarkovTracker, carte de la partie et extractions.
-- En bas à droite, deux tiroirs : les boss de la carte avec leur chance d'apparition (selon le mode PvP ou PvE, et de jour ou de nuit quand elle change ; un clic sur un boss montre ou cache ses lieux d'apparition, cachés par défaut : portrait et chance de le trouver dans chaque zone, points connus et rayon qui les contient), et un interrupteur par type de marqueur (sorties PMC, Scav, communes, transits, boss…).
-- En bas à gauche, un bouton par type de conteneur (caches, sacs, caisses d'armes, coffres…), tous éteints au départ. Survoler une cache montre sa photo du wiki, un clic l'ouvre dans une petite fenêtre, sur Douanes, Phare, Littoral, Rues et Bois ; quelques caches de Douanes, trop proches les unes des autres pour être sûr, n'en ont pas.
+- **Affichage** : un panneau de cases à image, à allumer ou éteindre d'un clic. `Échap` le ferme.
+  - Plan ou satellite, quêtes montrées, opacité.
+  - Sorties (PMC, Scav, communes, transits) et lieux (portes à clé, leviers, dangers, apparitions).
+  - Boss, avec leur chance d'apparition selon le mode PvP ou PvE ; au survol, de jour et de nuit quand elle change. Un clic montre où ils apparaissent : portrait et chance dans chaque zone, points connus et rayon qui les contient.
+  - Conteneurs (caches, sacs, caisses d'armes, coffres…), tous éteints au départ ; le nom s'affiche au survol. Survoler une cache sur la carte montre sa photo du wiki, un clic l'ouvre dans une petite fenêtre, sur Douanes, Phare, Littoral, Rues et Bois ; quelques caches de Douanes, trop proches les unes des autres pour être sûr, n'en ont pas.
 - **Verrouillée**, la fenêtre ne bouge plus et n'a plus de barre, mais la carte reste utilisable ; le cadenas en haut à droite la déverrouille. Une option des réglages laisse en plus passer la souris à travers.
 - **Compteurs** : « - » et « + » sous les objectifs à répéter. Les clics sont regroupés, puis envoyés après 4 secondes.
 - Les objets nécessaires, avec leur icône, sont aussi dans la bulle des marqueurs et sous chaque objectif.
@@ -91,13 +167,23 @@ Désactivé par défaut : « Réglages », « Suivi automatique », « Étapes t
 
 ### Rapport de fin de partie
 
-Quand les journaux du jeu annoncent la fin d'une partie, le tableau de bord affiche ce qui était en attente, ce qui a été validé pendant la partie, et ce qui restait à faire sur la carte. Cocher ou décocher, puis choisir :
+Quand les journaux du jeu annoncent la fin d'une partie, le tableau de bord affiche un résumé (voir plus bas), ce qui était en attente, ce qui a été validé pendant la partie, et ce qui restait à faire sur la carte. Cocher ou décocher, puis répondre à « Sortie réussie ? » :
 
-- **Partie réussie** : tout ce qui est coché est validé.
-- **Partie perdue** : seul ce qui reste acquis sans s'extraire est validé, parmi ce qui est coché.
+- **Oui, extrait** : tout ce qui est coché est validé.
+- **Non, mort** : seul ce qui reste acquis sans s'extraire est validé, parmi ce qui est coché.
 - **Plus tard** : rien ne change, ce qui est en attente le reste.
 
-Le rapport ne passe pas devant le jeu ; la carte, si elle est ouverte, a un bouton qui y mène. Réglable dans « Suivi automatique ».
+Si l'écran de résultat du jeu a été lu, l'issue est connue : « Valider » remplace la question, et « Corriger » la fait revenir. « Touriste » ne suffit pas à trancher, la question reste posée.
+
+Si le jeu se ferme en pleine partie, celle-ci est considérée comme finie. Si l'outil la croit encore en cours, « Partie terminée », dans « Réglages », « Application », ou sur la carte quand une étape attend, la clôt.
+
+Le rapport ne passe pas devant le jeu ; la carte, si elle est ouverte, pose la même question, avec « Détail » pour l'ouvrir. Réglable dans « Suivi automatique ».
+
+### Résumé et historique des parties
+
+- **PMC ou Scav** : déduit de ce que le jeu demande à ses serveurs avant la partie (le prix de l'assurance, jamais en Scav), du personnage nommé par les serveurs en ligne, et des extractions lues à l'écran. En cas d'erreur, choisir l'autre camp dans le rapport. En Scav, aucune étape de quête n'est validée, et la carte cache les extractions des PMC.
+- **Écrans de fin** : les journaux ne disent ni l'issue ni les éliminations. L'outil lit donc à l'écran le résultat, la liste d'éliminations et les statistiques, pendant qu'ils sont affichés dans le jeu. Une à deux secondes sur chacun suffisent ; un écran passé trop vite manque simplement au résumé. Si la liste d'éliminations ou les statistiques dépassent l'écran, les faire défiler pour tout avoir. Le jeu cache le nom des PMC tués (« ??? »). Désactivable dans les réglages.
+- **Historique** : « Personnage », « Parties ». Taux de survie, durée moyenne et éliminations, en tout ou par camp ; un clic sur une partie montre son détail. Les parties jouées sans l'outil sont reprises des journaux encore présents dans le dossier du jeu, avec leur date, leur carte, leur camp et leur durée. Leur issue et leurs éliminations n'y sont pas écrites : l'issue peut être choisie à la main dans le détail de la partie. Les 1000 dernières parties sont gardées.
 
 ## Extractions de la partie
 
@@ -109,15 +195,15 @@ Appuyer sur la touche de capture d'écran **du jeu** (à vérifier dans ses rég
 
 La capture va ensuite à la corbeille. Seules sont concernées celles prises pendant que l'outil tourne et dont le nom contient une position. Les deux options se désactivent dans la page « Réglages ».
 
-« Effacer le trajet », en bas de la carte, repart de zéro. Le trajet s'efface aussi au chargement de chaque partie.
+« Effacer le trajet », au clic droit sur la carte, repart de zéro. Le trajet s'efface aussi au chargement de chaque partie.
 
-Une capture prise dans la zone d'un lieu à visiter valide cet objectif, si la quête est prise et la partie en cours. Un bouton « Annuler » permet de revenir en arrière. S'il faut aussi s'extraire, ou tout faire en une partie, l'objectif reste « En attente » : « Partie réussie » le valide, « Partie perdue » l'oublie. Réglable dans « Suivi automatique ».
+Une capture prise dans la zone d'un lieu à visiter valide cet objectif, si la quête est prise et la partie en cours. Un bouton « Annuler » permet de revenir en arrière. S'il faut aussi s'extraire, ou tout faire en une partie, l'objectif attend la fin de la partie. Réglable dans « Suivi automatique ».
 
 Chaque extraction ou transit a son icône : porte, double flèche pour un transit, véhicule, train, fusée verte, ou deux personnages quand il faut un PMC et un Scav. Au survol : nom complet, distance si la position est connue, conditions (prix, clé, équipement interdit…) et photo du lieu, d'après le wiki. Un clic agrandit la photo.
 
 Les sorties affichées mais hors de la vue sont signalées au bord de la carte par leur icône, dans leur direction, avec leur distance si la position est connue. Un clic sur le repère y amène la carte.
 
-Le menu « Affichage » règle le nom des sorties sur la carte (aucun, court, complet) et celui des repères au bord (distance seule, avec le nom court ou complet).
+L'onglet « Carte » des réglages règle le nom des sorties sur la carte (aucun, court, complet) et celui des repères au bord (distance seule, avec le nom court ou complet).
 
 ## Images du wiki
 

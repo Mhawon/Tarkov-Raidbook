@@ -1,5 +1,6 @@
 //! Lecture de la page des marchands (niveau du joueur, réputations et état des quêtes), puis de
-//! l'onglet « Quêtes » du personnage (toutes les quêtes acceptées).
+//! l'onglet « Quêtes » du personnage (toutes les quêtes acceptées, puis les chapitres de l'histoire,
+//! ouverts un par un).
 //!
 //! Seulement à la demande de l'utilisateur, hors partie, et si le jeu est la fenêtre active. Les
 //! images restent en mémoire le temps de la lecture. Le jeu centre ces pages dans un cadre 16:9 :
@@ -9,9 +10,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
 use tmo_core::{
-    Dataset, GameMode, Lang, Reading, Standing, named_quests, reputation, row, same_name,
+    Chapter, Dataset, GameMode, Lang, Reading, Row, Standing, StepState, StoryStep, named_quests,
+    reputation, row, same_name,
 };
-use tmo_vision::{Image, Reader};
+use tmo_vision::{Image, Line, Reader};
 
 use crate::platform;
 use crate::state::Shared;
@@ -37,6 +39,15 @@ const INDENT: std::ops::RangeInclusive<f32> = 8.0..=24.0;
 /// Cellule « Statut », teintée sur une ligne de quête : gauche et largeur.
 const STATUS: [f32; 2] = [1226.0, 180.0];
 
+/// Bandeau d'un chapitre : « CHAPITRE » puis son nom.
+const CHAPTER: [f32; 4] = [196.0, 180.0, 760.0, 112.0];
+/// Case de son état, teintée comme une ligne de quête.
+const CHAPTER_STATE: [f32; 4] = [1512.0, 140.0, 170.0, 60.0];
+/// Journal du chapitre, sans le bas de l'écran, couvert par les notifications.
+const JOURNAL: [f32; 4] = [186.0, 330.0, 1490.0, 1034.0];
+/// Case d'une étape, dans le journal : gauche et côté.
+const BOX: [f32; 2] = [72.0, 26.0];
+
 /// Page du jeu reconnue.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
@@ -44,6 +55,8 @@ pub enum Page {
     Trader(String),
     /// Onglet « Quêtes » du personnage.
     Quests,
+    /// Son onglet « Histoire », et le nom du chapitre ouvert.
+    Story(String),
 }
 
 /// Lecture en cours, ou finie et à vérifier.
@@ -52,6 +65,8 @@ pub struct Session {
     pub mode: GameMode,
     /// L'écran est lu ; sinon le résultat est affiché.
     pub running: bool,
+    /// Lecture des seuls chapitres de l'histoire, enregistrée au fur et à mesure.
+    pub story: bool,
     pub reading: Reading,
     pub current: Option<Page>,
     /// Fenêtre du jeu, tant qu'il est devant.
@@ -59,10 +74,19 @@ pub struct Session {
 }
 
 impl Session {
+    /// Chapitres de l'histoire seulement, hors du setup.
+    pub fn story(mode: GameMode) -> Self {
+        Self {
+            story: true,
+            ..Self::new(mode)
+        }
+    }
+
     pub fn new(mode: GameMode) -> Self {
         Self {
             mode,
             running: true,
+            story: false,
             reading: Reading::default(),
             current: None,
             area: None,
@@ -206,8 +230,11 @@ struct Memory {
     list: u64,
     tabs: Vec<Tab>,
     header: u64,
-    quests: bool,
+    /// Sous-onglet de « Quêtes » ouvert.
+    quests: Option<Sub>,
     names: u64,
+    journal: u64,
+    chapter: String,
 }
 
 fn print(image: &Image) -> u64 {
@@ -216,13 +243,20 @@ fn print(image: &Image) -> u64 {
     hasher.finish()
 }
 
-/// L'onglet « Quêtes » du personnage est-il ouvert sur les quêtes des marchands ? L'onglet choisi
-/// a un fond clair. « Histoire » et « Opérationnelles » ne sont pas au catalogue.
-fn quest_tab(reader: &Reader, image: &Image, frame: Frame) -> bool {
+/// Sous-onglets de l'onglet « Quêtes » du personnage. « Opérationnelles » n'est pas au catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sub {
+    /// Quêtes des marchands.
+    Side,
+    Story,
+}
+
+/// Sous-onglet ouvert, si c'est bien cette page. L'onglet choisi a un fond clair.
+fn quest_tab(reader: &Reader, image: &Image, frame: Frame) -> Option<Sub> {
     let lines = reader.read_lines(&frame.cut(image, HEADER));
     let lines = lines.unwrap_or_default();
     let chosen = lines.iter().filter(|l| l.back.iter().all(|v| *v > 120));
-    let (mut quests, mut other) = (false, true);
+    let (mut quests, mut sub) = (false, None);
     for line in chosen {
         let (x, y) = (line.x as f32 / frame.scale, line.y as f32 / frame.scale);
         let text = line.text.to_lowercase();
@@ -231,10 +265,16 @@ fn quest_tab(reader: &Reader, image: &Image, frame: Frame) -> bool {
             // La page des marchands a aussi un onglet « Quêtes », à gauche.
             quests |= x > 1200.0 && is(&["quêtes", "quetes", "tasks", "quests"]);
         } else if x < 1200.0 && text.chars().count() > 3 {
-            other = is(&["histoire", "story", "rationn", "operat"]);
+            sub = if is(&["histoire", "story"]) {
+                Some(Sub::Story)
+            } else if is(&["rationn", "operat"]) {
+                None
+            } else {
+                Some(Sub::Side)
+            };
         }
     }
-    quests && !other
+    sub.filter(|_| quests)
 }
 
 /// Teinte nette, contrairement au gris du texte déplié et de son fond.
@@ -269,6 +309,226 @@ fn accepted(
             reading.accept(&found, &line.text);
         }
     }
+}
+
+/// Cases entières des étapes, du haut vers le bas, dans l'image du journal : haut de la case, et ce
+/// qu'elle dit. Une case coupée par le défilement est ignorée, son texte le serait aussi.
+fn boxes(journal: &Image, scale: f32) -> Vec<(usize, StepState)> {
+    let size = |v: f32| (v * scale).round() as usize;
+    let (left, side) = (size(BOX[0]), size(BOX[1]));
+    let mut found = Vec::new();
+    if left + side >= journal.width {
+        return found;
+    }
+    let light = |x: usize, y: usize| {
+        let pixel = journal.pixel(x, y);
+        i32::from(pixel.into_iter().max().unwrap_or(0))
+    };
+    let edge = size(4.0).max(2);
+    // Le bord dépasse le fond juste à gauche de la case, presque uni.
+    let lit = |x: usize, y: usize| light(x, y) > light(left - edge * 2, y) + 32;
+    let line = |y: usize| (left + edge..left + side - edge).all(|x| lit(x, y));
+    let mut y = 0;
+    while y + side + 1 < journal.height {
+        // Les bords haut et bas, à un pixel près, reliés par le bord gauche.
+        let low = (y + side - edge..=y + side + 1)
+            .rev()
+            .find(|low| line(*low));
+        let Some(low) = low.filter(|_| line(y)) else {
+            y += 1;
+            continue;
+        };
+        let linked = (y..low).all(|y| (left - edge / 2..left + edge).any(|x| lit(x, y)));
+        // Un texte ou une image n'est pas vide autour de son milieu.
+        if !linked {
+            y += 1;
+            continue;
+        }
+        let [red, green, _] = journal.pixel(left + side / 2, y).map(i32::from);
+        let inside = |part: std::ops::Range<usize>| {
+            let rows =
+                part.flat_map(|y| (left + side / 4..left + side - side / 4).map(move |x| (x, y)));
+            rows.filter(|(x, y)| lit(*x, *y)).count()
+        };
+        let quarter = side / 4;
+        let state = if red > green * 2 {
+            // Une croix remplit la case, un tiret n'en a que le milieu.
+            if inside(y + quarter..y + side * 2 / 5) > 0 {
+                StepState::Failed
+            } else {
+                StepState::Skipped
+            }
+        } else if inside(y + quarter..y + side - quarter) > 0 {
+            StepState::Done
+        } else {
+            StepState::Todo
+        };
+        found.push((y, state));
+        y = low + 1;
+    }
+    found
+}
+
+/// Avancement écrit après une étape : « 8 000/8 000 ».
+fn counter(text: &str) -> Option<(u32, u32)> {
+    let number = |s: &str| {
+        let digits: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+        digits.parse().ok()
+    };
+    let (done, asked) = text.split_once('/')?;
+    Some((number(done)?, number(asked)?))
+}
+
+/// Une apostrophe est parfois lue comme un guillemet : « l"entrée ».
+fn apostrophes(text: &str) -> String {
+    let letters: Vec<char> = text.chars().collect();
+    let inside = |i: usize| {
+        let letter = |i: usize| letters.get(i).is_some_and(|c| c.is_alphabetic());
+        i > 0 && letter(i - 1) && letter(i + 1)
+    };
+    let one = |(i, c): (usize, &char)| match c {
+        '"' | '’' if inside(i) => '\'',
+        c => *c,
+    };
+    letters.iter().enumerate().map(one).collect()
+}
+
+/// Étapes visibles dans le journal ouvert d'un chapitre.
+fn steps(reader: &Reader, mut journal: Image, scale: f32) -> Vec<StoryStep> {
+    let boxes = boxes(&journal, scale);
+    if boxes.is_empty() {
+        return Vec::new();
+    }
+    // Les cases sont effacées : elles seraient lues comme des lettres collées au texte.
+    let (left, right) = (BOX[0] * scale, (BOX[0] + BOX[1]) * scale);
+    let edge = 4.0 * scale;
+    let (left, right) = ((left - edge) as usize, (right + edge * 0.5).ceil() as usize);
+    for y in 0..journal.height {
+        let row = y * journal.width;
+        let back = journal.pixel(left - 1, y);
+        for x in left..right.min(journal.width) {
+            journal.rgb[(row + x) * 3..][..3].copy_from_slice(&back);
+        }
+    }
+    let lines = reader.read_lines(&journal).unwrap_or_default();
+    let side = BOX[1] * scale;
+    let middle = |line: &tmo_vision::Line| line.y as f32 + line.height as f32 / 2.0;
+    let light = |line: &tmo_vision::Line| line.color.iter().map(|v| u32::from(*v)).sum::<u32>();
+    // Titre de la liste au-dessus d'une étape, plus à gauche que les cases.
+    let heading = |top: f32| {
+        let titles = lines
+            .iter()
+            .filter(|l| (l.x as f32) < BOX[0] * scale * 0.75);
+        let kinds = titles.filter_map(|l| {
+            let text = l.text.to_lowercase();
+            let option = ["option", "facult"].iter().any(|w| text.contains(w));
+            let list = option || text.contains("princip") || text.contains("main");
+            list.then_some((middle(l), option))
+        });
+        let mut kinds: Vec<_> = kinds.collect();
+        kinds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let above = kinds.iter().rev().find(|(y, _)| *y < top);
+        // Les étapes principales précèdent toujours les autres.
+        let below = kinds.iter().find(|(y, option)| *y > top && *option);
+        above.map(|(_, option)| *option).or(below.map(|_| false))
+    };
+    let mut found = Vec::new();
+    for (i, (top, state)) in boxes.iter().enumerate() {
+        let top = *top as f32;
+        let center = top + side / 2.0;
+        let next = boxes.get(i + 1).map_or(f32::MAX, |(y, _)| *y as f32);
+        let mut row: Vec<_> = lines
+            .iter()
+            .filter(|l| (middle(l) - center).abs() < side * 0.6)
+            .collect();
+        row.sort_by_key(|l| l.x);
+        let mut step = StoryStep {
+            state: *state,
+            optional: heading(center),
+            ..StoryStep::default()
+        };
+        let mut words = Vec::new();
+        for line in &row {
+            match counter(&line.text) {
+                Some(count) if !words.is_empty() => step.count = Some(count),
+                _ => words.push(line.text.trim().to_owned()),
+            }
+        }
+        let Some(first) = row.first().filter(|l| (l.x as f32) < BOX[0] * scale * 1.9) else {
+            continue;
+        };
+        // En dessous : la suite d'un texte long, de la même couleur, ou une remarque plus sombre.
+        let under = lines.iter().filter(|l| {
+            let y = middle(l);
+            y > center + side * 0.6
+                && y < next.min(top + side * 3.6)
+                && (l.x as f32 - first.x as f32).abs() < side
+        });
+        let mut hint = Vec::new();
+        for line in under {
+            if hint.is_empty() && light(line) * 4 > light(first) * 3 {
+                words.push(line.text.trim().to_owned());
+            } else {
+                hint.push(line.text.trim().to_owned());
+            }
+        }
+        let text = words.join(" ");
+        // Le jeu écrit « (ÉCHOUÉE) » devant : la case le dit déjà.
+        let text = match text.strip_prefix('(').and_then(|t| t.split_once(')')) {
+            Some((_, after)) if *state == StepState::Failed => after.trim().to_owned(),
+            _ => text,
+        };
+        if text.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+            continue;
+        }
+        step.text = apostrophes(&text);
+        step.hint = apostrophes(&hint.join(" "));
+        found.push(step);
+    }
+    found
+}
+
+/// Nom du chapitre, sous « CHAPITRE ». L'illustration derrière lui donne parfois des lignes qui n'en
+/// sont pas : seule compte celle qui est à sa place et de sa taille.
+fn chapter_title(lines: &[Line], scale: f32) -> Option<String> {
+    let placed = lines.iter().filter(|l| {
+        let [x, y, height] = [l.x, l.y, l.height].map(|v| v as f32 / scale);
+        (10.0..60.0).contains(&x) && (26.0..62.0).contains(&y) && height >= 34.0
+    });
+    let title = placed.max_by_key(|l| l.height)?;
+    Some(title.text.trim().to_owned())
+}
+
+/// Ajoute le chapitre ouvert ; rend son nom.
+fn chapter(
+    reader: &Reader,
+    image: &Image,
+    frame: Frame,
+    memory: &mut Memory,
+    reading: &mut Reading,
+) -> Option<String> {
+    let journal = frame.cut(image, JOURNAL);
+    let seen = print(&journal);
+    if seen == memory.journal {
+        return Some(memory.chapter.clone()).filter(|name| !name.is_empty());
+    }
+    let title = reader.read_lines(&frame.cut(image, CHAPTER));
+    let name = chapter_title(&title.unwrap_or_default(), frame.scale)?;
+    // Le contenu vient de changer de chapitre : attendre qu'il soit affiché en entier.
+    if !same_name(&name, &memory.chapter) {
+        let known = Chapter::named(&name).is_some() || name.chars().count() >= 3;
+        memory.chapter = if known { name } else { String::new() };
+        return None;
+    }
+    memory.journal = seen;
+    let state = row(frame.cut(image, CHAPTER_STATE).back());
+    let done = state.map(|row| row == Row::Done);
+    let steps = steps(reader, journal, frame.scale);
+    if steps.is_empty() && done.is_none() {
+        return None;
+    }
+    reading.chapter(&memory.chapter, done, &steps);
+    Some(memory.chapter.clone())
 }
 
 /// Ajoute à `reading` ce que montre l'écran ; rend la page affichée.
@@ -306,8 +566,9 @@ fn read(
             memory.header = header;
             memory.quests = quest_tab(reader, image, frame);
         }
-        if !memory.quests {
-            return None;
+        match memory.quests? {
+            Sub::Story => return chapter(reader, image, frame, memory, reading).map(Page::Story),
+            Sub::Side => {}
         }
         let part = frame.cut(image, NAMES);
         let names = print(&part);
@@ -342,7 +603,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
     let mut memory = Memory::default();
     loop {
         std::thread::sleep(if reader.is_some() { PERIOD } else { IDLE });
-        let (data, mut reading) = {
+        let (data, mut reading, story) = {
             let state = shared.lock();
             let session = state.session.as_ref().filter(|s| s.running);
             let Some(session) = session else {
@@ -354,6 +615,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             (
                 state.data.clone().filter(|_| ready),
                 session.reading.clone(),
+                session.story,
             )
         };
         let area = data.as_ref().filter(|_| platform::game_in_front());
@@ -385,8 +647,14 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             continue;
         };
         let changed = session.current != current || session.reading != reading;
+        let save = story && session.story && session.reading.story != reading.story;
         session.current = current;
         session.reading = reading;
+        // Un seul chapitre à la fois : rien à vérifier d'avance, tout se corrige dans sa fiche.
+        if save {
+            let (mode, read) = (session.mode, session.reading.story.clone());
+            state.profiles.edit(mode).add_story(&read);
+        }
         drop(state);
         if changed {
             repaint();
@@ -411,6 +679,28 @@ mod tests {
             height: 3,
             rgb: line.repeat(3),
         }
+    }
+
+    #[test]
+    fn chapter_title_over_its_picture() {
+        let line = |x, y, height, text: &str| Line {
+            text: text.to_owned(),
+            x,
+            y,
+            height,
+            width: 100,
+            color: [230; 3],
+            back: [20; 3],
+        };
+        let mut lines = vec![
+            line(32, 13, 31, "CHAPITRE"),
+            line(33, 42, 49, "They Are Already Here"),
+            line(158, 88, 23, "4事"),
+        ];
+        let title = chapter_title(&lines, 1.0);
+        assert_eq!(title.as_deref(), Some("They Are Already Here"));
+        lines.remove(1);
+        assert_eq!(chapter_title(&lines, 1.0), None);
     }
 
     #[test]
@@ -479,6 +769,13 @@ mod tests {
             println!("  à vérifier {:?}", names(&result.doubtful));
             println!("  acceptées {}", reading.accepted());
             println!("  hors catalogue {:?}", result.unknown);
+            // Un chapitre n'est lu qu'à la deuxième image, une fois affiché.
+            for (id, chapter) in &reading.story {
+                println!("  chapitre {id}, terminé : {}", chapter.done);
+                for step in &chapter.steps {
+                    println!("    {step:?}");
+                }
+            }
         }
     }
 }

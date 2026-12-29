@@ -13,7 +13,7 @@ use crate::dossier::portrait;
 use crate::quest_card::paint_trader;
 use crate::setup::{Setup, figures, game_folder, panel, title, wait};
 use crate::state::{Page, Shared, rank};
-use crate::text::{tr, trader_name};
+use crate::text::{chapter_name, tr, trader_name};
 use crate::theme::{self, BONE, BRIGHT, GOLD, GREEN, MUTED};
 use crate::tiles::Tiles;
 use crate::widgets::{choice, roman, stepper};
@@ -436,6 +436,12 @@ fn screen_lists(ui: &mut egui::Ui, lang: Lang, data: &Dataset, import: &ScreenIm
     ] {
         list(ui, &format!("{new} : {text}"), MUTED, &quests(ids));
     }
+    let chapters = import.profile.story.iter();
+    let chapters: Vec<_> = chapters
+        .map(|(id, r)| chapter_name(lang, id, Some(r)))
+        .collect();
+    let text = tr(lang, "Chapitres de l'histoire", "Story chapters");
+    list(ui, text, MUTED, &chapters);
     if !import.unknown.is_empty() {
         let text = tr(
             lang,

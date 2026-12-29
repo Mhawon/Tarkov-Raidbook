@@ -216,6 +216,7 @@ mod tests {
                 quest("c", "BEAR", &[]),
             ],
             traders: vec![],
+            stations: Vec::new(),
             skipped: 0,
         }
     }

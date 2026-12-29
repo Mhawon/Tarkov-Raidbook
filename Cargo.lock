@@ -2776,6 +2776,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "strsim"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2929,7 +2935,7 @@ dependencies = [
 
 [[package]]
 name = "tmo-app"
-version = "0.42.0"
+version = "0.53.0"
 dependencies = [
  "eframe",
  "global-hotkey",
@@ -2944,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "tmo-core"
-version = "0.42.0"
+version = "0.53.0"
 dependencies = [
  "image",
  "resvg",
@@ -2952,6 +2958,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "strsim",
  "tempfile",
  "thiserror 2.0.24",
  "ureq",
@@ -2959,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "tmo-vision"
-version = "0.42.0"
+version = "0.53.0"
 dependencies = [
  "image",
  "rten",

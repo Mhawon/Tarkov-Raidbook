@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::Lang;
+use crate::hideout::Station;
 use crate::loot::Container;
 use crate::profile::TraderRecord;
 use crate::rules_table::{Quota, complete, counter_tier};
@@ -206,7 +207,7 @@ impl GameMap {
 }
 
 /// Les PMC joués par l'ordinateur, en PvE, sont dans la même liste que les boss.
-fn is_ai_pmc(mob: &str) -> bool {
+pub(crate) fn is_ai_pmc(mob: &str) -> bool {
     matches!(mob, "pmcBEAR" | "pmcUSEC")
 }
 
@@ -527,6 +528,8 @@ pub struct GameData {
     pub maps: Vec<GameMap>,
     pub quests: Vec<Quest>,
     pub traders: Vec<Trader>,
+    /// Constructions de la planque ; vide si la liste n'a pas pu être lue.
+    pub stations: Vec<Station>,
     pub skipped: usize,
 }
 
@@ -568,6 +571,7 @@ impl GameData {
             maps,
             quests,
             traders: Vec::new(),
+            stations: Vec::new(),
             skipped: parser.skipped,
         })
     }

@@ -4,9 +4,10 @@ use eframe::egui::{self, Color32, RichText};
 use tmo_core::{Dataset, GameMode, Lang, MAX_LEVEL, Profile, TraderRecord, now};
 
 use crate::dashboard::signed;
-use crate::dossier::{portrait, section};
+use crate::dossier::portrait;
 use crate::overlay::wake;
 use crate::quest_card::{DONE, GREY, Mark, WAITING, paint_trader};
+use crate::raids;
 use crate::state::Shared;
 use crate::text::{mode_name, tr, trader_name};
 use crate::theme;
@@ -237,7 +238,19 @@ fn profile(
             wake(ui.ctx());
         }
     });
-    section(ui, tr(lang, "Marchands", "Traders"));
+    ui.add_space(12.0);
+    let id = ui.scope_id().with("tab");
+    let mut raids: bool = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let tabs = [
+        (false, tr(lang, "Marchands", "Traders")),
+        (true, tr(lang, "Parties", "Raids")),
+    ];
+    choice(ui, &mut raids, &tabs);
+    ui.data_mut(|d| d.insert_temp(id, raids));
+    ui.add_space(8.0);
+    if raids {
+        return raids::history(ui, shared, data, lang, mode);
+    }
     let mut traders: Vec<_> = data.game.quests.iter().map(|q| q.trader.as_str()).collect();
     traders.sort_unstable();
     traders.dedup();

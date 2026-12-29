@@ -5,13 +5,13 @@ use eframe::egui::{
     self, Align, Align2, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
     ViewportBuilder, ViewportId,
 };
-use tmo_core::{Dataset, Lang};
+use tmo_core::{Chapter, ChapterRecord, Dataset, Lang};
 
 use crate::dashboard::signed;
 use crate::quest_card::paint_trader;
 use crate::setup::panel;
 use crate::state::Shared;
-use crate::text::{tr, trader_name};
+use crate::text::{chapter_name, tr, trader_name};
 use crate::theme;
 use crate::tiles::Tiles;
 use crate::traders::{Page, Session};
@@ -140,6 +140,33 @@ pub fn progress(ui: &mut egui::Ui, shared: &Shared, lang: Lang, tiles: &mut Tile
         ],
         |_| (),
     );
+    let read = session.reading.story.len();
+    let state = match (read, lang) {
+        (0, _) => tr(lang, "Pas encore lu", "Not read yet").to_owned(),
+        (1, Lang::Fr) => "1 chapitre lu".to_owned(),
+        (1, Lang::En) => "1 chapter read".to_owned(),
+        (n, Lang::Fr) => format!("{n} chapitres lus"),
+        (n, Lang::En) => format!("{n} chapters read"),
+    };
+    let title = tr(
+        lang,
+        "Même onglet, « Histoire » (facultatif)",
+        "Same tab, story (optional)",
+    );
+    let current = matches!(session.current, Some(Page::Story(_)));
+    let names = chapters_read(lang, &session);
+    page(
+        ui,
+        (3, title),
+        (current, read > 0, &state),
+        &STORY_STEPS.map(|(fr, en)| tr(lang, fr, en)),
+        |ui| {
+            if !names.is_empty() {
+                let names = RichText::new(names).color(theme::GREEN);
+                ui.add(egui::Label::new(names).wrap());
+            }
+        },
+    );
     let text = tr(
         lang,
         "L'écran n'est lu que pendant cette étape et si le jeu est au premier plan. Aucune image \
@@ -148,6 +175,29 @@ pub fn progress(ui: &mut egui::Ui, shared: &Shared, lang: Lang, tiles: &mut Tile
          saved or sent.",
     );
     ui.add(egui::Label::new(RichText::new(text).size(13.0).color(theme::MUTED)).wrap());
+}
+
+/// Quoi faire dans le jeu pour lire les chapitres.
+pub const STORY_STEPS: [(&str, &str); 2] = [
+    (
+        "Cliquer sur un chapitre, puis sur l'icône de liste à droite de ses objectifs pour déplier \
+         toutes les étapes.",
+        "Click a chapter, then the list icon to the right of its objectives to unfold every step.",
+    ),
+    (
+        "Faire défiler lentement jusqu'en bas, puis passer au chapitre suivant.",
+        "Scroll slowly to the bottom, then go to the next chapter.",
+    ),
+];
+
+/// Chapitres déjà lus, avec leur nombre d'étapes.
+pub fn chapters_read(lang: Lang, session: &Session) -> String {
+    let all = session.reading.story.iter().map(|(id, record)| {
+        let name = chapter_name(lang, id, Some(record));
+        let steps = tr(lang, "étapes", "steps");
+        format!("{name} ({} {steps})", record.steps.len())
+    });
+    all.collect::<Vec<_>>().join(", ")
 }
 
 /// Page du jeu à ouvrir, avec son numéro et où en est sa lecture.
@@ -322,9 +372,33 @@ pub fn show_hud(ctx: &egui::Context, window: ViewportBuilder, shared: &Shared) {
                             ),
                         )
                     }
+                    Some(Page::Story(name)) => {
+                        let same = |r: &&ChapterRecord| r.name == *name;
+                        let id = Chapter::named(name).map(|c| c.id);
+                        let record = id.and_then(|id| session.reading.story.get(id));
+                        let record = record.or(session.reading.story.values().find(same));
+                        let read = record.map_or(0, |r| r.steps.len());
+                        (
+                            match lang {
+                                Lang::Fr => format!("{name} : {read} étapes lues"),
+                                Lang::En => format!("{name}: {read} steps read"),
+                            },
+                            tr(
+                                lang,
+                                "Déplier la liste, défiler, puis ouvrir le chapitre suivant.",
+                                "Unfold the list, scroll, then open the next chapter.",
+                            ),
+                        )
+                    }
                     None => (
                         tr(lang, "Lecture en attente", "Waiting to read").to_owned(),
-                        if session.reading.traders.is_empty() {
+                        if session.story {
+                            tr(
+                                lang,
+                                "Ouvrir « Personnage », onglet « Quêtes », « Histoire ».",
+                                "Open “Character”, “Tasks” tab, then the story.",
+                            )
+                        } else if session.reading.traders.is_empty() {
                             tr(
                                 lang,
                                 "Ouvrir la page des marchands, onglet « Quêtes ».",

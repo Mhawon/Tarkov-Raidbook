@@ -214,6 +214,8 @@ impl Dashboard {
                 ui.add_space(4.0);
                 reward_hint(ui, &mut self.tiles, quest, lang);
             });
+            let ctx = ui.ctx().clone();
+            self.card(&ctx, view).context(&response, &shown);
             if response.clicked() {
                 chosen = Some((quest.id.clone(), current));
             }
@@ -293,6 +295,7 @@ impl Dashboard {
 
     fn close_tree(&mut self, ctx: &egui::Context) {
         if let Some(graph) = self.graph.take() {
+            self.story = false;
             self.selected = Some(graph.quest);
         }
         ctx.request_repaint();
@@ -399,29 +402,4 @@ fn quest_edge(status: Status) -> Color32 {
         Status::Failed => theme::RED,
         _ => EDGE,
     }
-}
-
-/// Bouton d'accès à l'arbre : une quête et ses deux suites.
-pub fn tree_button(ui: &mut egui::Ui, rect: Rect, id: egui::Id, lang: Lang) -> egui::Response {
-    let response = ui.interact(rect, id, Sense::click());
-    let color = if response.hovered() { BRIGHT } else { MUTED };
-    let painter = ui.painter();
-    let at = |x: f32, y: f32| rect.center() + Vec2::new(x, y);
-    let stroke = Stroke::new(1.3, color);
-    for side in [-4.5, 4.5] {
-        let link = vec![at(-4.0, 0.0), at(0.0, 0.0), at(0.0, side), at(4.0, side)];
-        painter.add(Shape::line(link, stroke));
-        let end = Rect::from_center_size(at(5.5, side), Vec2::splat(4.5));
-        painter.rect_filled(end, 0.0, color);
-    }
-    let start = Rect::from_center_size(at(-5.5, 0.0), Vec2::splat(5.0));
-    painter.rect_filled(start, 0.0, color);
-    let hint = tr(
-        lang,
-        "Arbre : prérequis et suites",
-        "Tree: prerequisites and follow-ups",
-    );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(hint)
 }

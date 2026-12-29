@@ -147,31 +147,36 @@ fn shows_door(caption: &str) -> i32 {
 }
 
 impl Article {
-    fn blocks(&mut self) -> impl Iterator<Item = &mut Block> {
-        [
+    fn locate(&mut self, fetcher: &dyn Fetcher) -> Result<(), Error> {
+        let mut lists = [
             &mut self.found,
             &mut self.door,
             &mut self.inside,
             &mut self.notes,
             &mut self.quests,
-        ]
-        .into_iter()
-        .flatten()
+        ];
+        locate(fetcher, &mut lists, MAX_IMAGES)
     }
+}
 
-    /// Remplace les noms de fichiers par leurs adresses ; ceux que le wiki n'a plus sont retirés.
-    fn locate(&mut self, fetcher: &dyn Fetcher) -> Result<(), Error> {
-        let mut files: Vec<String> = Vec::new();
-        for block in self.blocks() {
-            if let Block::Images(images) = block {
-                files.extend(images.iter().map(|i| i.url.clone()));
-            }
+/// Remplace les noms de fichiers par leurs adresses ; ceux que le wiki n'a plus sont retirés.
+pub(crate) fn locate(
+    fetcher: &dyn Fetcher,
+    lists: &mut [&mut Vec<Block>],
+    most: usize,
+) -> Result<(), Error> {
+    let mut files: Vec<String> = Vec::new();
+    for block in lists.iter().flat_map(|list| list.iter()) {
+        if let Block::Images(images) = block {
+            files.extend(images.iter().map(|i| i.url.clone()));
         }
-        files.sort();
-        files.dedup();
-        files.truncate(MAX_IMAGES);
-        let found = addresses(fetcher, files.into_iter().map(|f| (f.clone(), f)).collect())?;
-        for block in self.blocks() {
+    }
+    files.sort();
+    files.dedup();
+    files.truncate(most);
+    let found = addresses(fetcher, files.into_iter().map(|f| (f.clone(), f)).collect())?;
+    for list in lists {
+        for block in list.iter_mut() {
             if let Block::Images(images) = block {
                 images.retain_mut(|image| {
                     let known = found.iter().find(|f| f.caption == image.url);
@@ -182,44 +187,45 @@ impl Article {
                 });
             }
         }
-        for list in [
-            &mut self.found,
-            &mut self.door,
-            &mut self.inside,
-            &mut self.notes,
-            &mut self.quests,
-        ] {
-            list.retain(|b| !matches!(b, Block::Images(images) if images.is_empty()));
-        }
-        Ok(())
+        list.retain(|b| !matches!(b, Block::Images(images) if images.is_empty()));
     }
+    Ok(())
 }
 
 /// Lit une page ; `url` contient d'abord le nom du fichier.
 fn parse(text: &str) -> Article {
     let mut article = Article::default();
     let mut section: Option<&mut Vec<Block>> = None;
-    let mut gallery = false;
-    let mut table = false;
-    for line in without_comments(text).lines() {
-        let line = line.trim();
-        if let Some(name) = heading(line, 2) {
-            (gallery, table) = (false, false);
-            section = match name.to_lowercase().as_str() {
-                "key location" | "key locations" | "location" | "locations" => {
-                    Some(&mut article.found)
-                }
-                "lock location" | "lock locations" => Some(&mut article.door),
-                "behind the lock" | "behind the locks" => Some(&mut article.inside),
-                "notes" => Some(&mut article.notes),
-                "quests" | "usage" => Some(&mut article.quests),
-                _ => None,
-            };
-            continue;
-        }
-        let Some(blocks) = section.as_deref_mut() else {
+    let mut lines: Vec<&str> = Vec::new();
+    let text = without_comments(text);
+    for line in text.lines().chain(["==fin=="]) {
+        let Some(name) = heading(line.trim(), 2) else {
+            lines.push(line);
             continue;
         };
+        let lines = std::mem::take(&mut lines);
+        if let Some(list) = section {
+            list.extend(blocks(&lines));
+        }
+        section = match name.to_lowercase().as_str() {
+            "key location" | "key locations" | "location" | "locations" => Some(&mut article.found),
+            "lock location" | "lock locations" => Some(&mut article.door),
+            "behind the lock" | "behind the locks" => Some(&mut article.inside),
+            "notes" => Some(&mut article.notes),
+            "quests" | "usage" => Some(&mut article.quests),
+            _ => None,
+        };
+    }
+    article
+}
+
+/// Contenu d'une section, sans ses tableaux.
+pub(crate) fn blocks(lines: &[&str]) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut gallery = false;
+    let mut table = false;
+    for line in lines {
+        let line = line.trim();
         if line.starts_with("{|") {
             table = true;
         }
@@ -252,9 +258,9 @@ fn parse(text: &str) -> Article {
             gallery = !end;
             continue;
         }
-        let line = lone_pictures(line, blocks);
+        let line = lone_pictures(line, &mut blocks);
         // Le menu commun à toutes les clés, les vidéos et les liens de langue.
-        if line.starts_with("{{") || line.starts_with("[[Category:") {
+        if line.starts_with("{{") || line.starts_with("[[Category:") || other_language(line) {
             continue;
         }
         let depth = line
@@ -271,19 +277,19 @@ fn parse(text: &str) -> Article {
             });
         }
     }
-    for list in [
-        &mut article.found,
-        &mut article.door,
-        &mut article.inside,
-        &mut article.notes,
-        &mut article.quests,
-    ] {
-        list.retain(|b| !matches!(b, Block::Images(images) if images.is_empty()));
-    }
-    article
+    blocks.retain(|b| !matches!(b, Block::Images(images) if images.is_empty()));
+    blocks
 }
 
-fn without_comments(text: &str) -> String {
+/// Lien vers la même page dans une autre langue, comme `[[fr:Clé]]`.
+fn other_language(line: &str) -> bool {
+    let link = line.strip_prefix("[[").and_then(|l| l.strip_suffix("]]"));
+    let code = link.and_then(|l| l.split_once(':')).map(|(code, _)| code);
+    let letters = |c: &str| c.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+    code.is_some_and(|c| (2..=5).contains(&c.len()) && letters(c))
+}
+
+pub(crate) fn without_comments(text: &str) -> String {
     let mut parts = text.split("<!--");
     let mut out = parts.next().unwrap_or_default().to_owned();
     for part in parts {
@@ -293,7 +299,7 @@ fn without_comments(text: &str) -> String {
 }
 
 /// Titre de ce niveau exactement : `== Titre ==`.
-fn heading(line: &str, level: usize) -> Option<&str> {
+pub(crate) fn heading(line: &str, level: usize) -> Option<&str> {
     let marks = "=".repeat(level);
     let name = line.strip_prefix(&marks)?.strip_suffix(&marks)?;
     (!name.starts_with('=') && !name.is_empty()).then(|| name.trim())
@@ -342,7 +348,7 @@ fn lone_pictures<'t>(line: &'t str, blocks: &mut Vec<Block>) -> &'t str {
 }
 
 /// Texte sans mise en forme, coupé à chaque lien.
-fn spans(text: &str) -> Vec<Span> {
+pub(crate) fn spans(text: &str) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     let mut plain = String::new();
     let mut rest = text;
@@ -360,7 +366,8 @@ fn spans(text: &str) -> Vec<Span> {
                 });
             }
             out.push(Span {
-                text: label.to_owned(),
+                // Un lien a parfois sa propre mise en forme.
+                text: spans(label).into_iter().map(|s| s.text).collect(),
                 link: Some(title(page)),
             });
             after
@@ -417,7 +424,7 @@ mod tests {
     use crate::api::Fetched;
     use crate::wiki::IMAGES;
 
-    const PAGE: &str = "{{Infobox key}}\nintro\n==Notes==\n* Only 5\n\n==Key Location==\n* In [[Jacket]]s\n\
+    const PAGE: &str = "{{Infobox key}}\nintro\n==Notes==\n* Only 5\n[[pt-br:Chave]]\n\n==Key Location==\n* In [[Jacket]]s\n\
         <!-- caché -->\n===[[Customs]]===\n** '''On''' the [[Loot#Valuables|desk]]<br>here\n\
         <div>[[File:Lone one.jpg|300x169px]]<br>The locker</div>\n\n\
         ==Lock Location==\nThe room on [[Reserve]].\n\

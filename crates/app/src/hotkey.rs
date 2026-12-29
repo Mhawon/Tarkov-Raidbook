@@ -6,6 +6,8 @@ pub enum Action {
     Toggle,
     /// Laisser passer la souris, ou la reprendre.
     Lock,
+    /// Cacher ou remontrer les prix.
+    Prices,
 }
 
 #[cfg(windows)]
@@ -66,6 +68,17 @@ impl Hotkeys {
         current.push((action, next));
         Ok(())
     }
+
+    /// Rend la touche aux autres programmes.
+    pub fn clear(&mut self, action: Action) {
+        let mut current = lock(&self.current);
+        if let Some(index) = current.iter().position(|(a, _)| *a == action) {
+            let (_, old) = current.swap_remove(index);
+            if let Some(manager) = &self.manager {
+                let _ = manager.unregister(old);
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -87,4 +100,6 @@ impl Hotkeys {
     pub fn set(&mut self, _: Action, _: &str) -> Result<(), String> {
         Ok(())
     }
+
+    pub fn clear(&mut self, _: Action) {}
 }

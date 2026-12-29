@@ -12,19 +12,41 @@ The tool does not touch the game: no memory reading, no injection. It reads the 
 
 - **Map**: every tarkov.dev map, floor by floor, drawn or satellite. Extracts, transits, bosses, locked doors, stashes and quest objectives, all filterable. It opens on the right location when a raid loads.
 - **Quests**: by trader, with objectives, location pictures, items to bring, rewards and the prerequisite tree.
+- **Story**: chapters and their steps, read from the screen as you open each chapter in the game, with the wiki guide.
 - **Automatic tracking**: quests you accept, hand in or fail are picked up from the game's logs.
 - **Extracts for this raid**: the list shown by the game is read from the screen, and only those stay on the map.
+- **Raid summary**: PMC or Scav is detected, and the game's end screens are read: outcome, kills, experience, statistics. Every raid goes into a history with your survival rate.
 - **Position**: press the game's own screenshot key to see where you are, which way you face and your trail.
-- **Items**: for a key, its door, what is behind it, where to find it, its price and related quests.
+- **Right click**: on a quest, a map marker, an item or a raid, a menu holds the less common actions (show only one quest, hide it, its tree, its wiki page…).
+- **Encyclopedia**: items sorted by category, and one page per boss with health and armor for each body part, the best ammo to use, equipment and spawns. For a key, its door, what is behind it, where to find it, its price and related quests.
+- **Ammo, armor and grenades compared**: by caliber or type, with the chance to pierce each armor class, and what can be bought at the current trader levels.
+- **In-game prices** (optional): inspect an item to see, on top of the game, what it is worth to traders and on the flea market.
+- **Market**: 48-hour rises and falls, deals, watched items with a curve and a price alert, quest costs.
+- **Hideout**: the level of every station, read in the game when you open the hideout, and what the next one needs.
+- **Cultists**: the special recipes of the hideout circle, with the worth of items given and received, and the cheapest 14-hour sacrifices at current prices.
 - **Needs**: everything to gather for current and upcoming quests.
 
-| Quests | Items |
+| Quests | Encyclopedia |
 |---|---|
-| ![Quest page](docs/images/quests.webp) | ![RB-VO key page](docs/images/items.webp) |
+| ![Quest page](docs/images/quests.webp) | ![Keycard page](docs/images/items.webp) |
 | **Needs** | **First launch** |
 | ![Items to gather](docs/images/needs.webp) | ![Checking the profile](docs/images/setup.webp) |
 
 The interface is available in English and French; these screenshots are in French.
+
+![Story chapter](docs/images/story.webp)
+
+![Ammo table](docs/images/ammo.webp)
+
+![Boss page](docs/images/boss.webp)
+
+![Market page](docs/images/market.webp)
+
+![Hideout page](docs/images/hideout.webp)
+
+![Cultists page](docs/images/cultists.webp)
+
+![Price of an inspected item](docs/images/price.webp)
 
 ## Installation
 
@@ -40,6 +62,7 @@ On first launch, pick **PvP or PvE**, then open your task lists in the game: the
 |---|---|
 | Show or hide the map | `F3` (configurable) |
 | Lock or unlock the window | `F4` (configurable) or the padlock |
+| Hide or show the prices | `F2` (configurable), once the option is on |
 | Zoom, move | mouse wheel, drag |
 | Change floor | `Page Up` / `Page Down` or the buttons on the right |
 | Fold the quest list | `Q` |

@@ -14,7 +14,7 @@ use crate::widgets::{check, choice};
 
 /// Quêtes comptées.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Span {
+pub enum Span {
     Taken,
     /// Avec celles qui peuvent être prises.
     Next,
@@ -23,7 +23,7 @@ enum Span {
 }
 
 impl Span {
-    fn holds(self, status: Status) -> bool {
+    pub fn holds(self, status: Status) -> bool {
         match status {
             Status::Taken => true,
             Status::Available | Status::Unsure => self != Self::Taken,

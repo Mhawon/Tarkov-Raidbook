@@ -11,6 +11,7 @@ use crate::dashboard::{Dashboard, TITLE};
 use crate::hotkey::{Action, Hotkeys};
 use crate::overlay::{self, Overlay, wake};
 use crate::platform;
+use crate::price_window::PriceWindow;
 use crate::profile_panel;
 use crate::reading;
 use crate::settings::{DASHBOARD_SIZE, DEFAULT_POSITION, Settings};
@@ -47,6 +48,11 @@ pub struct App {
     pub(crate) map: Option<egui::ViewportBuilder>,
     /// Petit panneau de la lecture des marchands, tel qu'à son ouverture.
     hud: Option<egui::ViewportBuilder>,
+    /// Fenêtre de prix, telle qu'à son ouverture. Cachée quand il n'y a rien à montrer.
+    prices: Option<egui::ViewportBuilder>,
+    price_window: PriceWindow,
+    /// La touche des prix n'est prise que si l'option est active.
+    price_key: bool,
     pub(crate) hotkeys: Hotkeys,
     pub(crate) hotkey_error: Option<String>,
     pub(crate) listening: Option<Action>,
@@ -58,6 +64,8 @@ pub struct App {
     /// Onglet ouvert dans les réglages.
     pub(crate) tab: Tab,
     setup: Setup,
+    /// Lancé depuis un dossier réseau.
+    pub(crate) network: bool,
     /// Vérifier que la fenêtre est sur un écran.
     pub(crate) check_screen: bool,
 }
@@ -80,12 +88,16 @@ impl App {
         ];
         let overlay = Overlay::new(shared.clone(), dir.join("cache"), ctx.clone());
         let dashboard = Dashboard::new(shared.clone(), dir.join("cache"), ctx.clone());
+        let price_window = PriceWindow::new(shared.clone(), dir.join("cache"));
         Self {
             shared,
             overlay,
             dashboard,
             map: None,
             hud: None,
+            prices: None,
+            price_window,
+            price_key: false,
             dir,
             hotkeys,
             hotkey_error: results.into_iter().find_map(Result::err),
@@ -96,6 +108,7 @@ impl App {
             saved_profiles,
             tab: Tab::default(),
             setup: Setup::default(),
+            network: std::env::current_exe().is_ok_and(|exe| platform::on_network(&exe)),
             check_screen: true,
         }
     }
@@ -142,6 +155,10 @@ impl App {
                     state.visible = true;
                     state.settings.locked = false;
                 }
+                Action::Prices => {
+                    state.prices.hidden = !state.prices.hidden;
+                    continue;
+                }
             }
             // Verrouiller ne doit pas reprendre le clavier au jeu.
             let locking = matches!(action, Action::Lock) && state.settings.locked;
@@ -159,6 +176,30 @@ impl App {
             // Réduit, le tableau de bord ne serait plus dessiné, et la fenêtre jamais créée.
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
+        }
+        let wanted = state.settings.prices && !state.setting_up();
+        if self.prices.is_some() != wanted {
+            self.prices = wanted.then(|| self.price_window.open());
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
+        if wanted && state.prices.card.is_some() {
+            self.price_window
+                .reveal(ctx, &state.settings, &state.prices);
+        }
+        let on = state.settings.prices;
+        if std::mem::replace(&mut self.price_key, on) != on {
+            state.prices.hidden = false;
+            if on {
+                let key = &state.settings.hotkey_prices;
+                // Sans effacer l'erreur d'une autre touche.
+                if let Err(error) = self.hotkeys.set(Action::Prices, key) {
+                    self.hotkey_error = Some(error);
+                }
+            } else {
+                self.hotkeys.clear(Action::Prices);
+                self.listening.take_if(|action| *action == Action::Prices);
+            }
         }
         // Seulement quand le jeu est devant.
         let session = state.session.as_ref().filter(|s| s.running);
@@ -200,6 +241,7 @@ impl App {
             match action {
                 Action::Toggle => settings.hotkey_toggle = name,
                 Action::Lock => settings.hotkey_lock = name,
+                Action::Prices => settings.hotkey_prices = name,
             }
         }
     }
@@ -245,6 +287,9 @@ impl eframe::App for App {
         if let Some(hud) = self.hud.clone() {
             reading::show_hud(&ctx, hud, &self.shared);
         }
+        if let Some(window) = self.prices.clone() {
+            self.price_window.show(&ctx, window);
+        }
         {
             let mut state = self.shared.lock();
             if std::mem::take(&mut state.raise) {
@@ -285,10 +330,8 @@ impl eframe::App for App {
             self.dashboard.navigation(ui);
         }
         self.dashboard.notices(ui);
-        if !setup && !matches!(page, Page::Quests | Page::Items | Page::Needs) {
-            // Sous la barre du haut, pas dessus.
-            theme::haze(ui.painter(), ui.available_rect_before_wrap());
-        }
+        // Sous les barres et les colonnes, qui se dessinent ensuite.
+        self.dashboard.paint_scene(ui, page);
         if setup {
             self.setup.show(ui, &self.shared, &mut self.dashboard.tiles);
         } else if page == Page::Quests {
@@ -297,6 +340,12 @@ impl eframe::App for App {
             self.dashboard.items(ui);
         } else if page == Page::Needs {
             self.dashboard.needs(ui);
+        } else if page == Page::Market {
+            self.dashboard.market(ui);
+        } else if page == Page::Hideout {
+            self.dashboard.hideout(ui);
+        } else if page == Page::Cultists {
+            self.dashboard.cultists(ui);
         } else {
             let frame = egui::Frame::new().inner_margin(egui::Margin::same(28));
             frame.show(ui, |ui| {

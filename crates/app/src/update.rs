@@ -19,6 +19,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Passé à la nouvelle version : l'ancienne n'a pas encore fini de se fermer.
 pub const UPDATED: &str = "--updated";
 const IDLE: Duration = Duration::from_millis(400);
+/// Temps laissé à la nouvelle version pour échouer avant de lui céder la place.
+const SETTLE: Duration = Duration::from_secs(3);
 /// Entre deux recherches. GitHub en accepte 60 par heure et par adresse.
 const PERIOD: Duration = Duration::from_secs(6 * 3600);
 
@@ -138,8 +140,17 @@ fn install(shared: &Shared, release: Arc<Release>, repaint: &impl Fn()) {
                 return Err(text.to_owned());
             }
             replace(&exe, &new).map_err(|e| failure(shared.lock().settings.lang, &e))?;
-            let start = std::process::Command::new(&exe).arg(UPDATED).spawn();
-            start.map(drop).map_err(|e| e.to_string())
+            restart(&exe).map_err(|e| {
+                let lang = shared.lock().settings.lang;
+                let text = tr(
+                    lang,
+                    "La nouvelle version est en place, mais n'a pas démarré. Quitter l'outil, puis \
+                     l'ouvrir à la main.",
+                    "The new version is in place but did not start. Quit the tool, then open it by \
+                     hand.",
+                );
+                format!("{text} ({e})")
+            })
         });
     let mut state = shared.lock();
     match result {
@@ -149,6 +160,25 @@ fn install(shared: &Shared, release: Arc<Release>, repaint: &impl Fn()) {
     }
     drop(state);
     repaint();
+}
+
+/// Lance la nouvelle version et vérifie qu'elle tient : elle attend le verrou de celle-ci, donc
+/// une fin rapide est un échec (antivirus, dossier réseau). Celle-ci reste alors ouverte.
+fn restart(exe: &Path) -> io::Result<()> {
+    let mut command = std::process::Command::new(exe);
+    command.arg(UPDATED);
+    if let Some(dir) = exe.parent() {
+        command.current_dir(dir);
+    }
+    let mut child = command.spawn()?;
+    let start = Instant::now();
+    while start.elapsed() < SETTLE {
+        if let Some(status) = child.try_wait()? {
+            return Err(io::Error::other(status.to_string()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 fn failure(lang: Lang, error: &io::Error) -> String {
@@ -216,6 +246,13 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(beside(&exe, "old")).unwrap(), b"old");
         assert!(!new.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_that_stops_at_once_is_a_failure() {
+        assert!(restart(Path::new("/bin/false")).is_err());
+        assert!(restart(Path::new("/nowhere/tool")).is_err());
     }
 
     #[test]

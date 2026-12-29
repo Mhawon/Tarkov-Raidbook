@@ -28,6 +28,70 @@ pub fn on_screen(_: &str) -> bool {
     true
 }
 
+/// Retire l'animation de Windows quand notre fenêtre `title` apparaît ou disparaît.
+#[cfg(windows)]
+pub fn no_animation(title: &str) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
+    };
+    let window = find(title);
+    let on: i32 = 1;
+    if !window.is_null() {
+        // SAFETY: fenêtre de ce fil ; `on` vit pendant l'appel, et sa taille est la sienne.
+        unsafe {
+            DwmSetWindowAttribute(
+                window,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                (&raw const on).cast(),
+                size_of::<i32>() as u32,
+            )
+        };
+    }
+}
+
+#[cfg(not(windows))]
+pub fn no_animation(_: &str) {}
+
+/// De combien la souris est décalée du coin de notre fenêtre `title`, en pixels.
+#[cfg(windows)]
+pub fn grab(title: &str) -> Option<[i32; 2]> {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+    let (mut mouse, mut rect) = (POINT::default(), RECT::default());
+    // SAFETY: les deux structures vivent pendant les appels ; une fenêtre nulle fait échouer.
+    let ok = unsafe {
+        GetCursorPos(&raw mut mouse) != 0 && GetWindowRect(find(title), &raw mut rect) != 0
+    };
+    ok.then_some([mouse.x - rect.left, mouse.y - rect.top])
+}
+
+#[cfg(not(windows))]
+pub fn grab(_: &str) -> Option<[i32; 2]> {
+    None
+}
+
+/// Amène notre fenêtre `title` sous la souris, tenue au point rendu par `grab`.
+#[cfg(windows)]
+pub fn drag_to_mouse(title: &str, [x, y]: [i32; 2]) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+    let window = find(title);
+    let mut mouse = POINT::default();
+    // SAFETY: `mouse` vit pendant l'appel ; la fenêtre, de ce fil, vient d'être trouvée.
+    unsafe {
+        if !window.is_null() && GetCursorPos(&raw mut mouse) != 0 {
+            let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            let (left, top) = (mouse.x - x, mouse.y - y);
+            SetWindowPos(window, std::ptr::null_mut(), left, top, 0, 0, flags);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn drag_to_mouse(_: &str, _: [i32; 2]) {}
+
 /// Fenêtre `title` de ce fil, ou un pointeur nul.
 #[cfg(windows)]
 fn find(title: &str) -> windows_sys::Win32::Foundation::HWND {
@@ -167,9 +231,9 @@ pub fn recycle(_: &std::path::Path) -> bool {
     false
 }
 
-/// Le jeu est-il la fenêtre active ? Seul le titre de cette fenêtre est lu.
+/// Titre de la fenêtre active.
 #[cfg(windows)]
-pub fn game_in_front() -> bool {
+fn front_title() -> String {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
     let mut buffer = [0u16; 64];
     // SAFETY: la longueur passée est celle du tampon ; une fenêtre nulle donne un titre vide.
@@ -180,14 +244,112 @@ pub fn game_in_front() -> bool {
             buffer.len() as i32,
         )
     };
-    let title = String::from_utf16_lossy(&buffer[..length.max(0) as usize]);
-    title
+    String::from_utf16_lossy(&buffer[..length.max(0) as usize])
+}
+
+/// La fenêtre active porte-t-elle ce titre ?
+#[cfg(windows)]
+pub fn in_front(title: &str) -> bool {
+    front_title() == title
+}
+
+#[cfg(not(windows))]
+pub fn in_front(_: &str) -> bool {
+    false
+}
+
+/// Le jeu est-il la fenêtre active ? Seul le titre de cette fenêtre est lu.
+#[cfg(windows)]
+pub fn game_in_front() -> bool {
+    front_title()
         .replace(' ', "")
         .eq_ignore_ascii_case("EscapeFromTarkov")
 }
 
 #[cfg(not(windows))]
 pub fn game_in_front() -> bool {
+    false
+}
+
+/// Heure locale, comptée comme si elle était universelle, ramenée à la vraie heure universelle.
+#[cfg(windows)]
+pub fn local_to_utc(time: u64) -> u64 {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime,
+    };
+    /// De 1601 à 1970, en millisecondes.
+    const EPOCH: u64 = 11_644_473_600_000;
+    if time == 0 {
+        return 0;
+    }
+    let ticks = (time + EPOCH) * 10_000;
+    let local = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let (mut from, mut to) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    let mut utc = FILETIME::default();
+    // SAFETY: les structures vivent pendant les appels ; sans fuseau, Windows prend le sien.
+    let ok = unsafe {
+        FileTimeToSystemTime(&raw const local, &raw mut from) != 0
+            && TzSpecificLocalTimeToSystemTime(std::ptr::null(), &raw const from, &raw mut to) != 0
+            && SystemTimeToFileTime(&raw const to, &raw mut utc) != 0
+    };
+    let ticks = u64::from(utc.dwHighDateTime) << 32 | u64::from(utc.dwLowDateTime);
+    if ok {
+        (ticks / 10_000).saturating_sub(EPOCH)
+    } else {
+        time
+    }
+}
+
+#[cfg(not(windows))]
+pub fn local_to_utc(time: u64) -> u64 {
+    time
+}
+
+/// Le jeu a-t-il une fenêtre, même réduite ? Seuls les titres des fenêtres sont comparés.
+#[cfg(windows)]
+pub fn game_open() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    ["EscapeFromTarkov", "Escape From Tarkov"]
+        .iter()
+        .any(|title| {
+            let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+            // SAFETY: `title` finit par zéro et vit pendant l'appel.
+            !unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) }.is_null()
+        })
+}
+
+#[cfg(not(windows))]
+pub fn game_open() -> bool {
+    false
+}
+
+/// Le programme est-il lancé depuis un dossier réseau ?
+#[cfg(windows)]
+pub fn on_network(exe: &std::path::Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    /// `DRIVE_REMOTE`, rangé ailleurs dans l'API.
+    const REMOTE: u32 = 4;
+    let Some(Component::Prefix(prefix)) = exe.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::UNC(..) | Prefix::VerbatimUNC(..) => true,
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+            // SAFETY: `root` finit par zéro et vit pendant l'appel.
+            unsafe { GetDriveTypeW(root.as_ptr()) == REMOTE }
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn on_network(_: &std::path::Path) -> bool {
     false
 }
 
@@ -277,6 +439,10 @@ pub fn capture([left, top, width, height]: [i32; 4]) -> Option<tmo_vision::Image
         return None;
     }
     let ours = own_window();
+    // Le plus souvent, elle n'est pas dans cette partie : inutile de tester chaque pixel.
+    let ours = ours.filter(|r| {
+        r.left < left + width && r.right > left && r.top < top + height && r.bottom > top
+    });
     let inside = |x: i32, y: i32| {
         ours.is_some_and(|r| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y))
     };

@@ -1,22 +1,23 @@
-//! Page « Objets » : recherche dans le catalogue, et fiche d'un objet (porte d'une clé, endroits où
+//! Page « Encyclopédie » : recherche dans le catalogue, et fiche d'un objet (porte d'une clé, endroits où
 //! le trouver, quêtes et améliorations qui le demandent, prix, trocs).
 
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, Frame, Margin, RichText, Sense, Stroke, StrokeKind, Vec2};
 use tmo_core::{
-    Article, Block, Catalog, GameMap, Group, Item, Lang, MapConfig, NeedKind, Pos, Rules, Shelf,
-    Span, Spot, Stack, Use, now,
+    Article, Block, Catalog, Drawer, GameMap, Group, Item, Lang, MapConfig, NeedKind, Part, Pos,
+    Rules, Shelf, Span, Spot, Stack, Use, now,
 };
 
-use crate::dashboard::{Dashboard, LIST_WIDTH, ROW, View, filter, line, row};
+use crate::compare::{Col, brief, rank, specs_side};
+use crate::dashboard::{Dashboard, LIST_WIDTH, ROW, View, line, row};
 use crate::dossier::{
     Dot, MARGIN, SIDE, SLOT, TWO_COLUMNS, column, framed, grouped, link, portrait, section, slot,
 };
 use crate::overlay::{floor_of, wake};
-use crate::quest_card::{paint_image, search_field};
+use crate::quest_card::paint_image;
 use crate::state::{Load, Page, Pin};
-use crate::text::{group_name, tr, trader_name};
+use crate::text::{CALIBERS, group_name, tr, trader_name};
 use crate::theme::{self, BONE, BRIGHT, CYAN, GOLD, MUTED};
 use crate::widgets::cell;
 use crate::wiki_text::{self, Word};
@@ -26,35 +27,62 @@ const FEW: usize = 6;
 
 /// État de la page.
 pub struct Browser {
-    search: String,
-    shelf: Shelf,
+    pub(crate) search: String,
+    pub(crate) shelf: Shelf,
+    /// Subdivision choisie ; `None` : toutes.
+    pub(crate) drawer: Option<Drawer>,
+    /// Colonne qui trie le tableau, et si le plus petit vient d'abord.
+    pub(crate) sort: Option<(Col, bool)>,
+    /// Seulement ce qui s'achète au niveau actuel.
+    pub(crate) reach: bool,
     pub(crate) selected: Option<String>,
-    /// Carte choisie pour l'objet ouvert.
-    map: Option<String>,
+    /// Boss ouvert, partie du corps visée, et seulement les munitions en vente.
+    pub(crate) foe: Option<String>,
+    pub(crate) part: Part,
+    pub(crate) affordable: bool,
+    /// Munition dont la silhouette donne le nombre de tirs.
+    pub(crate) round: Option<String>,
+    /// Carte choisie pour la fiche ouverte.
+    pub(crate) map: Option<String>,
     /// Longues listes dépliées.
     all: bool,
     /// Il y a de quoi déplier.
     long: bool,
     /// Résultats de la dernière recherche.
     found: Option<Found>,
+    drawers: Option<Drawers>,
 }
+
+/// Subdivisions d'une catégorie, avec leur nombre d'objets.
+type Drawers = (Arc<Catalog>, Shelf, Vec<(Drawer, usize)>);
 
 struct Found {
     catalog: Arc<Catalog>,
-    query: (String, Shelf),
+    query: (String, Shelf, Option<Drawer>),
     items: Vec<usize>,
+    /// Résultats hors de la catégorie, quand elle n'en a pas.
+    elsewhere: usize,
 }
 
 impl Default for Browser {
     fn default() -> Self {
         Self {
             search: String::new(),
-            shelf: Shelf::All,
+            // Un tableau, plutôt qu'une liste de 5 000 objets.
+            shelf: Shelf::Ammo,
+            drawer: None,
+            sort: None,
+            reach: false,
+            foe: None,
+            part: Part::Chest,
+            affordable: true,
+            round: None,
             selected: None,
             map: None,
             all: false,
             long: false,
             found: None,
+            drawers: None,
         }
     }
 }
@@ -64,6 +92,46 @@ impl Browser {
         if self.selected.as_ref() != Some(&item) {
             self.show(Some(item));
         }
+    }
+
+    /// Change de catégorie ; la recherche en cours est gardée.
+    pub(crate) fn browse(&mut self, shelf: Shelf) {
+        self.shelf = shelf;
+        self.pull(None);
+    }
+
+    pub(crate) fn meet(&mut self, foe: String) {
+        self.show(None);
+        self.foe = Some(foe);
+        self.round = None;
+    }
+
+    pub(crate) fn pull(&mut self, drawer: Option<Drawer>) {
+        self.drawer = drawer;
+        self.sort = None;
+        self.show(None);
+    }
+
+    /// Subdivisions de la catégorie ouverte.
+    pub(crate) fn drawers(&mut self, catalog: &Arc<Catalog>) -> Vec<(Drawer, usize)> {
+        let known = self.drawers.as_ref();
+        if known.is_none_or(|(of, shelf, _)| *shelf != self.shelf || !Arc::ptr_eq(of, catalog)) {
+            let mut all = catalog.drawers(self.shelf);
+            // Trop de choix : les catégories d'un ou deux objets restent dans « Tout ».
+            if all.len() > 10 {
+                all.retain(|(drawer, n)| *n > 2 || !matches!(drawer, Drawer::Category(_)));
+            }
+            // Les calibres gardent leur place, les autres vont du plus fourni au moins fourni.
+            all.sort_by_key(|(drawer, _)| match drawer {
+                Drawer::Caliber(id) => CALIBERS.iter().position(|(known, _)| known == id),
+                Drawer::Grenade => Some(CALIBERS.len() + 1),
+                Drawer::OtherAmmo => Some(CALIBERS.len() + 2),
+                _ => None,
+            });
+            self.drawers = Some((Arc::clone(catalog), self.shelf, all));
+        }
+        let known = self.drawers.as_ref();
+        known.map(|(.., all)| all.clone()).unwrap_or_default()
     }
 
     pub(crate) fn show(&mut self, item: Option<String>) {
@@ -141,104 +209,136 @@ impl Dashboard {
             profile: &profile,
             rules: &rules,
         };
-        let frame = Frame::new()
-            .fill(theme::PANEL)
-            .inner_margin(Margin::same(14));
-        egui::Panel::left("items")
-            .frame(frame)
-            .default_size(370.0)
-            .size_range(LIST_WIDTH)
-            .show(ui, |ui| self.shelves(ui, &catalog, lang));
+        self.scene(Page::Items, None);
+        self.shelf_bar(ui, &view, &catalog);
+        self.find(ui.ctx(), &catalog);
         let mut go = Go::default();
-        self.sheet(ui, &view, &catalog, &mut go);
+        if self.items.shelf == Shelf::Bosses {
+            let frame = Frame::new()
+                .fill(theme::veil())
+                .inner_margin(Margin::same(14));
+            egui::Panel::left("foes")
+                .frame(frame)
+                .default_size(270.0)
+                .size_range(LIST_WIDTH)
+                .show(ui, |ui| self.foe_list(ui, &catalog, lang));
+            if self.items.selected.is_some() {
+                self.sheet(ui, &view, &catalog, &mut go);
+            } else {
+                self.foe_sheet(ui, &view, &catalog, &mut go);
+            }
+        } else if self.comparing() {
+            let found = self.items.found.take();
+            let shown = found
+                .as_ref()
+                .map_or((&[][..], 0), |f| (&f.items, f.elsewhere));
+            self.compare(ui, &view, &catalog, shown);
+            self.items.found = found;
+        } else {
+            let frame = Frame::new()
+                .fill(theme::veil())
+                .inner_margin(Margin::same(14));
+            egui::Panel::left("items")
+                .frame(frame)
+                .default_size(370.0)
+                .size_range(LIST_WIDTH)
+                .show(ui, |ui| self.shelves(ui, &catalog, lang));
+            self.sheet(ui, &view, &catalog, &mut go);
+        }
         if let Some(item) = go.item {
             self.items.open(item);
             ui.ctx().request_repaint();
         }
         if let Some(quest) = go.quest {
             self.selected = Some(quest);
+            self.story = false;
             self.graph = None;
             self.shared.lock().page = Page::Quests;
             ui.ctx().request_repaint();
         }
     }
 
-    /// Recherche et liste.
-    fn shelves(&mut self, ui: &mut egui::Ui, catalog: &Arc<Catalog>, lang: Lang) {
-        ui.label(theme::title(tr(lang, "Objets", "Items"), 22.0));
-        ui.add_space(4.0);
-        let hint = tr(
-            lang,
-            "Rechercher, en français ou en anglais",
-            "Search an item",
-        );
-        let width = ui.available_width();
-        search_field(ui, &mut self.items.search, hint, width);
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(13.0, 2.0);
-            for (shelf, name) in [
-                (Shelf::All, tr(lang, "Tout", "All")),
-                (Shelf::Keys, tr(lang, "Clés", "Keys")),
-                (Shelf::Cards, tr(lang, "Cartes", "Cards")),
-                (Shelf::Quests, tr(lang, "Quêtes", "Quests")),
-                (Shelf::Collector, tr(lang, "Collection", "Collector")),
-                (Shelf::Hideout, tr(lang, "Planque", "Hideout")),
-            ] {
-                let on = self.items.shelf == shelf;
-                let shown = self.items.found.as_ref().filter(|_| on);
-                let count = shown.map_or(0, |f| f.items.len());
-                let hint = match shelf {
-                    Shelf::All => tr(lang, "Tous les objets", "Every item"),
-                    Shelf::Keys => tr(lang, "Clés de porte", "Door keys"),
-                    Shelf::Cards => tr(
-                        lang,
-                        "Cartes d'accès et plans des cartes",
-                        "Keycards and map plans",
-                    ),
-                    Shelf::Quests => tr(
-                        lang,
-                        "Objets de quête, et objets demandés par une quête",
-                        "Quest items, and items asked by a quest",
-                    ),
-                    Shelf::Collector => tr(
-                        lang,
-                        "Objets de la quête Collectionneur",
-                        "Items of the Collector quest",
-                    ),
-                    Shelf::Hideout => tr(
-                        lang,
-                        "Demandés ou fabriqués dans la planque",
-                        "Needed or crafted in the hideout",
-                    ),
-                };
-                if filter(ui, name, count, on).on_hover_text(hint).clicked() {
-                    self.items.shelf = shelf;
-                }
-            }
-        });
-        ui.add_space(4.0);
-
-        let query = (self.items.search.clone(), self.items.shelf);
-        let known = self.items.found.as_ref();
-        if known.is_none_or(|f| f.query != query || !Arc::ptr_eq(&f.catalog, catalog)) {
-            let items = catalog.search(&query.0, query.1);
+    /// Refait la recherche si la demande a changé.
+    fn find(&mut self, ctx: &egui::Context, catalog: &Arc<Catalog>) {
+        let page = &self.items;
+        let query = (page.search.clone(), page.shelf, page.drawer.clone());
+        if page.shelf == Shelf::Bosses {
+            return;
+        }
+        let known = page.found.as_ref();
+        if known.is_some_and(|f| f.query == query && Arc::ptr_eq(&f.catalog, catalog)) {
+            return;
+        }
+        let mut items = catalog.search(&query.0, query.1);
+        if let Some(drawer) = &query.2 {
+            items.retain(|i| catalog.items[*i].drawer == *drawer);
+        }
+        rank(&mut items, catalog, query.1, query.2.as_ref());
+        let mut elsewhere = 0;
+        match (&items[..], query.0.is_empty()) {
             // Un seul résultat : sa fiche s'ouvre d'elle-même.
-            if let ([only], false) = (&items[..], query.0.is_empty()) {
-                self.items.open(catalog.items[*only].id.clone());
-            }
-            self.items.found = Some(Found {
-                catalog: Arc::clone(catalog),
-                query,
-                items,
-            });
+            ([only], false) => self.items.open(catalog.items[*only].id.clone()),
+            ([], false) => elsewhere = catalog.search(&query.0, Shelf::All).len(),
+            _ => {}
+        }
+        self.items.found = Some(Found {
+            catalog: Arc::clone(catalog),
+            query,
+            items,
+            elsewhere,
+        });
+        ctx.request_repaint();
+    }
+
+    /// La recherche n'a rien donné dans cette catégorie.
+    fn no_result(&mut self, ui: &mut egui::Ui, elsewhere: usize, lang: Lang) {
+        let text = tr(lang, "Aucun résultat.", "No result.");
+        ui.label(RichText::new(text).color(MUTED));
+        let text = match lang {
+            Lang::Fr => format!("Chercher dans tous les objets ({elsewhere})"),
+            Lang::En => format!("Search every item ({elsewhere})"),
+        };
+        if elsewhere > 0 && ui.button(text).clicked() {
+            self.items.browse(Shelf::All);
             ui.ctx().request_repaint();
+        }
+    }
+
+    /// Tableau vide : rien de tel dans la catégorie, ou rien en vente.
+    pub(crate) fn empty_table(
+        &mut self,
+        ui: &mut egui::Ui,
+        found: &[usize],
+        elsewhere: usize,
+        lang: Lang,
+    ) {
+        if found.is_empty() {
+            self.no_result(ui, elsewhere, lang);
+            return;
+        }
+        let text = tr(
+            lang,
+            "Rien n'est en vente au niveau actuel.",
+            "Nothing is on sale at the current level.",
+        );
+        ui.label(RichText::new(text).color(MUTED));
+    }
+
+    /// Liste des objets trouvés.
+    fn shelves(&mut self, ui: &mut egui::Ui, catalog: &Arc<Catalog>, lang: Lang) {
+        if self.has_table() {
+            let text = tr(lang, "Revenir au tableau", "Back to the table");
+            if ui.button(text).clicked() {
+                self.items.show(None);
+                ui.ctx().request_repaint();
+            }
+            ui.add_space(4.0);
         }
         let found = self.items.found.take();
         let shown = found.as_ref().map_or(&[][..], |f| &f.items);
         if shown.is_empty() {
-            let text = tr(lang, "Aucun résultat.", "No result.");
-            ui.label(RichText::new(text).color(MUTED));
+            let elsewhere = found.as_ref().map_or(0, |f| f.elsewhere);
+            self.no_result(ui, elsewhere, lang);
         }
         ui.spacing_mut().item_spacing.y = 2.0;
         egui::ScrollArea::vertical().auto_shrink(false).show_rows(
@@ -281,16 +381,24 @@ impl Dashboard {
             maps.truncate(2);
             about.extend(maps);
         }
+        if let Some(brief) = brief(item, lang) {
+            about = vec![brief];
+        }
         about.retain(|text| !text.is_empty());
         let under = icon.left_bottom() + Vec2::new(icon.width() + 10.0, -17.0);
         line(ui.painter(), under, &about.join(", "), 12.5, MUTED, width);
+        self.item_menu(&response, catalog, item, lang);
         if response.clicked() {
             self.items.open(item.id.clone());
         }
     }
 
-    fn item_icon(&mut self, painter: &egui::Painter, rect: egui::Rect, id: &str) {
+    pub(crate) fn item_icon(&mut self, painter: &egui::Painter, rect: egui::Rect, id: &str) {
         slot(painter, rect);
+        self.bare_icon(painter, rect, id);
+    }
+
+    pub(crate) fn bare_icon(&mut self, painter: &egui::Painter, rect: egui::Rect, id: &str) {
         let url = format!("https://assets.tarkov.dev/{id}-icon.webp");
         paint_image(painter, rect.shrink(2.0), &mut self.tiles, &url);
     }
@@ -386,6 +494,15 @@ impl Dashboard {
                             self.pin(ui.ctx(), item, spots, &map);
                         }
                     }
+                    let text = if view.settings.watches(&item.id) {
+                        tr(lang, "Ne plus suivre", "Stop watching")
+                    } else {
+                        tr(lang, "Suivre le prix", "Watch the price")
+                    };
+                    if ui.button(text).clicked() {
+                        self.shared.lock().settings.toggle_watched(&item.id);
+                        ui.ctx().request_repaint();
+                    }
                     if let Some(url) = &item.wiki
                         && ui.button("Wiki").clicked()
                     {
@@ -398,6 +515,48 @@ impl Dashboard {
                 }
             });
         });
+    }
+
+    /// Clic droit sur un objet, dans la liste ou dans un tableau.
+    pub(crate) fn item_menu(
+        &self,
+        response: &egui::Response,
+        catalog: &Catalog,
+        item: &Item,
+        lang: Lang,
+    ) {
+        response.context_menu(|ui| {
+            ui.set_min_width(190.0);
+            ui.label(RichText::new(&item.name).size(12.5).color(MUTED));
+            let spots = pinned(catalog, item);
+            if let Some((map, ..)) = spots.first() {
+                let map = map.clone();
+                let text = tr(lang, "Voir sur la carte", "Show on the map");
+                if ui.button(text).clicked() {
+                    self.pin(ui.ctx(), item, spots, &map);
+                }
+            }
+            self.watch_entry(ui, lang, &item.id);
+            if let Some(url) = &item.wiki
+                && ui.button(tr(lang, "Page du wiki", "Wiki page")).clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        });
+    }
+
+    /// « Suivre le prix », dans un menu.
+    pub(crate) fn watch_entry(&self, ui: &mut egui::Ui, lang: Lang, id: &str) {
+        let on = self.shared.lock().settings.watches(id);
+        let text = if on {
+            tr(lang, "Ne plus suivre", "Stop watching")
+        } else {
+            tr(lang, "Suivre le prix", "Watch the price")
+        };
+        if ui.button(text).clicked() {
+            self.shared.lock().settings.toggle_watched(id);
+            wake(ui.ctx());
+        }
     }
 
     fn pin(&self, ctx: &egui::Context, item: &Item, spots: Vec<(String, Pos, bool)>, map: &str) {
@@ -489,7 +648,7 @@ impl Dashboard {
         }
     }
 
-    fn blocks(
+    pub(crate) fn blocks(
         &mut self,
         ui: &mut egui::Ui,
         lang: Lang,
@@ -534,6 +693,7 @@ impl Dashboard {
     ) {
         let lang = view.settings.lang;
         self.items.long = false;
+        specs_side(ui, item, lang);
         self.item_map(ui, view, catalog, item);
 
         // À quoi il sert.

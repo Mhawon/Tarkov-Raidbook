@@ -15,12 +15,16 @@ use crate::settings::Style;
 const WORKERS: usize = 4;
 const MAX_TEXTURES: usize = 500;
 const RETRY: Duration = Duration::from_secs(15);
+/// Essais avant de croire un refus : le wiki refuse parfois une image demandée avec d'autres.
+const REFUSALS: u8 = 4;
 const SVG_TILE: u32 = 512;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     /// Modèle d'adresse avec {z}, {x} et {y}.
     Remote(String),
+    /// Image à flouter.
+    Soft(String),
     Svg {
         url: String,
         group: Option<String>,
@@ -53,7 +57,7 @@ impl Sheet {
         let mut hasher = DefaultHasher::new();
         config.key.hash(&mut hasher);
         let (tile_size, min_zoom, max_zoom, rect) = match &source {
-            Source::Remote(url) => {
+            Source::Remote(url) | Source::Soft(url) => {
                 url.hash(&mut hasher);
                 let zooms = (config.min_zoom, config.max_zoom);
                 (config.tile_size, zooms.0, zooms.1, config.world_rect())
@@ -88,6 +92,17 @@ impl Sheet {
             max_zoom: 0,
             rect: Rect::default(),
             svg_rect: Rect::default(),
+        }
+    }
+
+    /// La même image, réduite et floutée : de quoi remplir le fond d'une page.
+    fn soft(url: &str) -> Self {
+        let mut hasher = DefaultHasher::new();
+        ("flou", url).hash(&mut hasher);
+        Self {
+            id: hasher.finish(),
+            source: Arc::new(Source::Soft(url.to_owned())),
+            ..Self::image(url)
         }
     }
 
@@ -160,6 +175,8 @@ enum Outcome {
     Image(ColorImage),
     /// La tuile n'existe pas : ne plus la demander.
     Missing,
+    /// Refusée pour l'instant.
+    Refused,
     Failed,
 }
 
@@ -196,6 +213,7 @@ pub enum Image {
 pub struct Tiles {
     worker: Arc<Worker>,
     slots: HashMap<Key, Slot>,
+    refusals: HashMap<Key, u8>,
     /// Icônes demandées depuis le dernier `draw`, qui remplace la file.
     icons: Vec<Job>,
     frame: u64,
@@ -218,6 +236,7 @@ impl Tiles {
         Self {
             worker,
             slots: HashMap::new(),
+            refusals: HashMap::new(),
             icons: Vec::new(),
             frame: 0,
         }
@@ -294,7 +313,15 @@ impl Tiles {
 
     /// Image quelconque, demandée au premier appel.
     pub fn image(&mut self, url: &str) -> Image {
-        let sheet = Sheet::image(url);
+        self.single(Sheet::image(url))
+    }
+
+    /// Image floutée, pour un fond.
+    pub fn soft(&mut self, url: &str) -> Image {
+        self.single(Sheet::soft(url))
+    }
+
+    fn single(&mut self, sheet: Sheet) -> Image {
         let key = Key {
             sheet: sheet.id,
             z: 0,
@@ -365,13 +392,21 @@ impl Tiles {
                     used: self.frame,
                 },
                 Outcome::Missing => Slot::Missing,
-                Outcome::Failed => {
+                Outcome::Refused if self.refused(key) => Slot::Missing,
+                Outcome::Failed | Outcome::Refused => {
                     ctx.request_repaint_after(RETRY);
                     Slot::Retry(Instant::now() + RETRY)
                 }
             };
             self.slots.insert(key, slot);
         }
+    }
+
+    /// Compte un refus ; vrai s'il y en a eu trop pour insister.
+    fn refused(&mut self, key: Key) -> bool {
+        let count = self.refusals.entry(key).or_default();
+        *count += 1;
+        *count >= REFUSALS
     }
 
     fn evict(&mut self) {
@@ -444,6 +479,10 @@ impl Worker {
     fn load(&self, job: &Job) -> Outcome {
         match &*job.sheet.source {
             Source::Remote(template) => self.remote(&tile_url(template, job.key)),
+            Source::Soft(url) => match self.remote(url) {
+                Outcome::Image(image) => Outcome::Image(blur(&image)),
+                other => other,
+            },
             Source::Svg { url, group } => self.svg(job, url, group.as_deref()),
         }
     }
@@ -466,6 +505,7 @@ impl Worker {
                 }
                 None => Outcome::Missing,
             },
+            Err(Error::Status { status: 403, .. }) => Outcome::Refused,
             Err(Error::Status { status, .. }) if (400..500).contains(&status) && status != 429 => {
                 Outcome::Missing
             }
@@ -501,6 +541,31 @@ impl Worker {
             None => Outcome::Missing,
         }
     }
+}
+
+/// Petite et floue : étirée sur la page, elle ne montre plus que ses formes et ses couleurs.
+fn blur(image: &ColorImage) -> ColorImage {
+    const WIDTH: u32 = 320;
+    const MEAN: f32 = 62.0;
+    let [width, height] = image.resolution().map(|n| n as u32);
+    let bytes = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+    let Some(whole) = image::RgbaImage::from_raw(width, height, bytes) else {
+        return image.clone();
+    };
+    let small = [WIDTH, (WIDTH * height / width.max(1)).max(1)];
+    let small = image::imageops::thumbnail(&whole, small[0], small[1]);
+    let mut soft = image::imageops::blur(&small, 4.0);
+    // Un ciel clair rendrait le texte illisible : aucune image ne dépasse la même clarté moyenne.
+    let light = |p: &image::Rgba<u8>| p.0[..3].iter().map(|c| f32::from(*c)).sum::<f32>() / 3.0;
+    let mean = soft.pixels().map(light).sum::<f32>() / (soft.width() * soft.height()) as f32;
+    let dim = (MEAN / mean.max(1.0)).min(1.0);
+    for pixel in soft.pixels_mut() {
+        for c in &mut pixel.0[..3] {
+            *c = (f32::from(*c) * dim) as u8;
+        }
+    }
+    let size = [soft.width() as usize, soft.height() as usize];
+    ColorImage::from_rgba_premultiplied(size, &soft)
 }
 
 pub fn decode(bytes: &[u8]) -> Option<ColorImage> {

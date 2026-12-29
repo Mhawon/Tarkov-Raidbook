@@ -8,8 +8,8 @@ use crate::hotkey::Action;
 use crate::notices::SLOW;
 use crate::overlay::{map_id, wake};
 use crate::quest_card::Mark;
-use crate::settings::{DEFAULT_POSITION, DEFAULT_SIZE, Settings};
-use crate::state::{ExitScan, Page, TrackerStatus, Trial, rank};
+use crate::settings::{DEFAULT_POSITION, DEFAULT_SIZE, Names, Settings};
+use crate::state::{ExitScan, Page, Shared, TrackerStatus, Trial, rank};
 use crate::text::{mode_name, tr};
 use crate::theme::{self, BONE, BRIGHT, EDGE, GOLD, GREEN, MUTED};
 use crate::update::{Ask, Update, VERSION, repo};
@@ -22,6 +22,7 @@ pub enum Tab {
     Game,
     Map,
     Follow,
+    Prices,
     Keys,
     Tracker,
     Application,
@@ -67,6 +68,7 @@ impl App {
                 Tab::Follow,
                 tr(lang, "Suivi automatique", "Automatic tracking"),
             ),
+            (Tab::Prices, tr(lang, "Prix", "Prices")),
             (Tab::Keys, tr(lang, "Commandes", "Controls")),
             (Tab::Tracker, "TarkovTracker"),
             (Tab::Application, "Application"),
@@ -81,6 +83,7 @@ impl App {
             Tab::Game => game(ui, &mut settings, &facts),
             Tab::Map => map(ui, &mut settings),
             Tab::Follow => self.follow(ui, &mut settings, &facts),
+            Tab::Prices => self.prices(ui, &mut settings),
             Tab::Keys => self.keys(ui, &settings),
             Tab::Tracker => self.tracker(ui, &mut settings, &facts.tracker),
             Tab::Application => self.application(ui, &mut settings),
@@ -119,12 +122,18 @@ impl App {
             current.follow = settings.follow;
             current.clean_shots = settings.clean_shots;
             current.read_exits = settings.read_exits;
+            current.read_end = settings.read_end;
+            current.read_hideout = settings.read_hideout;
             current.read_steps = settings.read_steps;
             current.auto_quests = settings.auto_quests;
             current.check_updates = settings.check_updates;
-            current.opacity = settings.opacity;
+            current.labels = settings.labels;
+            current.quest_labels = settings.quest_labels;
+            current.exit_names = settings.exit_names;
+            current.far_names = settings.far_names;
             current.locked_opacity = settings.locked_opacity;
             current.click_through = settings.click_through;
+            current.prices = settings.prices;
         }
         if reload {
             self.shared.send(Command::Configure);
@@ -152,6 +161,29 @@ impl App {
                 lang,
                 "Afficher dans le tableau de bord ce qui a été fait, pour le valider ou non.",
                 "Show in the dashboard what was done, to complete it or not.",
+            ),
+        );
+        toggle(
+            ui,
+            &mut settings.read_end,
+            tr(lang, "Écrans de fin de partie", "End of raid screens"),
+            tr(
+                lang,
+                "Lire à l'écran l'issue, les éliminations et les statistiques affichées par le jeu, \
+                 pour le résumé et l'historique des parties.",
+                "Read on screen the outcome, kills and statistics shown by the game, for the raid \
+                 summary and history.",
+            ),
+        );
+        toggle(
+            ui,
+            &mut settings.read_hideout,
+            tr(lang, "Niveaux de la planque", "Hideout levels"),
+            tr(
+                lang,
+                "Lire à l'écran le niveau des constructions quand la planque est ouverte dans le \
+                 jeu.",
+                "Read station levels on screen when the hideout is open in the game.",
             ),
         );
         toggle(
@@ -199,9 +231,9 @@ impl App {
             tr(
                 lang,
                 "Valider l'objectif quand une capture est prise dans la zone. S'il faut aussi \
-                 s'extraire, il reste en attente jusqu'à « Partie réussie ».",
+                 s'extraire, il est validé en fin de partie, si la sortie est réussie.",
                 "Complete the objective when a screenshot is taken inside its zone. If extracting \
-                 is also required, it waits for \"Raid survived\".",
+                 is also required, it is completed at the end of the raid.",
             ),
         );
         toggle(
@@ -320,6 +352,9 @@ impl App {
                 if button.clicked() {
                     ask(Ask::Install);
                 }
+                if raid {
+                    end_raid(ui, &self.shared, lang);
+                }
                 let page = tr(lang, "Voir la page", "View the page");
                 ui.hyperlink_to(page, &release.page);
             }
@@ -339,6 +374,21 @@ impl App {
                 }
             }
         });
+        if self.network {
+            let title = tr(
+                lang,
+                "Lancé depuis un dossier réseau",
+                "Run from a network folder",
+            );
+            let about = tr(
+                lang,
+                "Windows ou l'antivirus peuvent y bloquer la relance après une mise à jour. \
+                 Copier le programme sur ce PC est plus sûr.",
+                "Windows or the antivirus may block the restart after an update there. Copying \
+                 the program to this PC is safer.",
+            );
+            row(ui, title, about, GOLD, |_| {});
+        }
         toggle(
             ui,
             &mut settings.check_updates,
@@ -365,9 +415,84 @@ impl App {
         }
     }
 
+    /// Fenêtre de prix par-dessus le jeu.
+    fn prices(&mut self, ui: &mut egui::Ui, settings: &mut Settings) {
+        let lang = settings.lang;
+        toggle(
+            ui,
+            &mut settings.prices,
+            tr(lang, "Prix des objets", "Item prices"),
+            tr(
+                lang,
+                "Inspecter un objet dans le jeu affiche son prix : meilleur marchand, marché, prix \
+                 par case. Son nom est lu à l'écran, seulement quand le jeu est au premier plan.",
+                "Inspecting an item in the game shows its price: best trader, flea market, price \
+                 per slot. Its name is read on screen, only while the game is in front.",
+            ),
+        );
+        if !settings.prices {
+            return;
+        }
+        self.key_row(
+            ui,
+            lang,
+            Action::Prices,
+            tr(
+                lang,
+                "Cacher ou remontrer les prix",
+                "Hide or show the prices",
+            ),
+            tr(
+                lang,
+                "Sans désactiver l'option. Cachés, l'écran n'est plus lu.",
+                "Without turning the option off. While hidden, the screen is not read.",
+            ),
+            &settings.hotkey_prices,
+        );
+        if let Some(error) = &self.hotkey_error {
+            ui.colored_label(theme::RED, error);
+        }
+        let title = tr(lang, "Place de la fenêtre", "Window position");
+        let about = tr(
+            lang,
+            "Se déplace en la faisant glisser. Ne pas la poser sur le nom de l'objet inspecté : il \
+             ne serait plus lisible.",
+            "Drag it to move it. Do not leave it over the name of the inspected item: it could no \
+             longer be read.",
+        );
+        row(ui, title, about, MUTED, |ui| {
+            let moved = settings.price_position.is_some();
+            let button = egui::Button::new(tr(lang, "Replacer", "Reset"));
+            if ui.add_enabled(moved, button).clicked() {
+                let mut state = self.shared.lock();
+                state.settings.price_position = None;
+                // Rouverte à sa place d'origine.
+                state.prices.close();
+            }
+        });
+    }
+
+    fn key_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        action: Action,
+        title: &str,
+        about: &str,
+        name: &str,
+    ) {
+        let press = tr(lang, "Appuyer sur une touche…", "Press a key…");
+        row(ui, title, about, MUTED, |ui| {
+            let listening = self.listening == Some(action);
+            let text = if listening { press } else { name };
+            if key(ui, text, listening, Sense::click()).clicked() {
+                self.listening = Some(action);
+            }
+        });
+    }
+
     fn keys(&mut self, ui: &mut egui::Ui, settings: &Settings) {
         let lang = settings.lang;
-        let press = tr(lang, "Appuyer sur une touche…", "Press a key…");
         for (action, title, about, name) in [
             (
                 Action::Toggle,
@@ -390,13 +515,7 @@ impl App {
                 &settings.hotkey_lock,
             ),
         ] {
-            row(ui, title, about, MUTED, |ui| {
-                let listening = self.listening == Some(action);
-                let text = if listening { press } else { name };
-                if key(ui, text, listening, Sense::click()).clicked() {
-                    self.listening = Some(action);
-                }
-            });
+            self.key_row(ui, lang, action, title, about, name);
         }
         if let Some(error) = &self.hotkey_error {
             ui.colored_label(theme::RED, error);
@@ -528,6 +647,20 @@ impl App {
     }
 }
 
+/// La partie est finie, mais les journaux ne l'ont pas dit.
+pub fn end_raid(ui: &mut egui::Ui, shared: &Shared, lang: Lang) {
+    let hint = tr(
+        lang,
+        "Une partie semble en cours d'après les journaux du jeu. Si elle est finie, le dire ici.",
+        "The game logs say a raid is running. If it is over, say so here.",
+    );
+    let text = tr(lang, "Partie terminée", "Raid is over");
+    if ui.button(text).on_hover_text(hint).clicked() {
+        shared.lock().leave_raid();
+        wake(ui.ctx());
+    }
+}
+
 fn game(ui: &mut egui::Ui, settings: &mut Settings, facts: &Facts) {
     let lang = settings.lang;
     let title = tr(lang, "Mode de jeu", "Game mode");
@@ -635,11 +768,34 @@ fn map(ui: &mut egui::Ui, settings: &mut Settings) {
         ),
         "",
     );
-    let percent = |value: f32| format!("{:.0} %", value * 100.0);
-    let title = tr(lang, "Opacité", "Opacity");
+    let title = tr(lang, "Noms des lieux", "Place names");
+    toggle(ui, &mut settings.labels, title, "");
+    let title = tr(lang, "Noms des objectifs", "Objective names");
+    toggle(ui, &mut settings.quest_labels, title, "");
+    let title = tr(lang, "Noms des sorties", "Exit names");
     row(ui, title, "", MUTED, |ui| {
-        slider(ui, &mut settings.opacity, 0.2..=1.0, 200.0, percent);
+        let names = [
+            (Names::Icon, tr(lang, "Aucun", "None")),
+            (Names::Short, tr(lang, "Courts", "Short")),
+            (Names::Full, tr(lang, "Complets", "Full")),
+        ];
+        choice(ui, &mut settings.exit_names, &names);
     });
+    let title = tr(lang, "Sorties hors de la vue", "Exits out of view");
+    let about = tr(
+        lang,
+        "Repères au bord de la carte. La distance vient de la dernière position connue.",
+        "Marks on the edge of the map. The distance comes from the last known position.",
+    );
+    row(ui, title, about, MUTED, |ui| {
+        let names = [
+            (Names::Icon, tr(lang, "Distance", "Distance")),
+            (Names::Short, tr(lang, "+ nom court", "+ short name")),
+            (Names::Full, tr(lang, "+ nom", "+ name")),
+        ];
+        choice(ui, &mut settings.far_names, &names);
+    });
+    let percent = |value: f32| format!("{:.0} %", value * 100.0);
     let text = tr(
         lang,
         "Verrouillée, la carte ne reçoit plus aucun clic, pas même sur le cadenas. Pour \

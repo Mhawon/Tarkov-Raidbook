@@ -11,8 +11,8 @@ use eframe::egui::{
 use tmo_core::{
     Boss, Carried, Container, Dataset, ExitPage, Filter, GameMap, INSIDE, Kind, Lang, Loot,
     MapConfig, Marker, Need, NeedKind, Objective, Place, Point, Pos, Profile, Quest, QuestState,
-    QuestView, Rect, Rules, Spawn, Status, WikiImage, exit_page, exit_twin, now, on_map, same_spot,
-    short_text, to_carry,
+    QuestView, Rect, Rules, Side, Spawn, Status, WikiImage, exit_page, exit_twin, now, on_map,
+    same_spot, short_text, to_carry,
 };
 
 use crate::dossier::larger;
@@ -24,12 +24,12 @@ use crate::quest_card::{
     Card, GREY, Scope, WAITING, kind_color, need_icon, need_row, numbers_of, paint_image,
     quest_color, quest_suffix, trader_icon,
 };
-use crate::settings::{DEFAULT_POSITION, DEFAULT_SIZE, Names, Settings, Style};
+use crate::settings::{DEFAULT_POSITION, DEFAULT_SIZE, Settings, Style};
 use crate::state::{ExitScan, Exits, Focus, Load, Page, Pin, Shared, Wiki, caches_key, doors_key};
 use crate::text::{floor_name, kind_name, kind_short, loot_name, tr};
 use crate::theme;
 use crate::tiles::{Image, Tiles, decode, sheets};
-use crate::widgets::{check, choice, cross, disc, paint_padlock, slider, tag};
+use crate::widgets::{cell, choice, cross, disc, look, paint_padlock, slider, tag};
 
 pub const TITLE: &str = "Tarkov Raidbook - Carte";
 
@@ -66,6 +66,8 @@ struct MapUi {
     /// Carte à laquelle `layer` se rapporte.
     layer_map: String,
     selected: Option<String>,
+    /// Le panneau d'affichage est ouvert.
+    layers: bool,
     /// Quête à montrer dès que sa carte est affichée, et l'objectif s'il est connu.
     goal: Option<Focus>,
     /// Se cadrer sur l'objet épinglé dès que sa carte est affichée.
@@ -80,6 +82,8 @@ struct MapUi {
     /// Images pendant lesquelles la fenêtre doit encore prendre la main.
     activate: u8,
     loot: LootIcons,
+    /// Cible du menu ouvert au clic droit.
+    menu: Option<What>,
 }
 
 #[derive(Clone)]
@@ -101,6 +105,19 @@ struct Hit<'a> {
     quest: Option<&'a str>,
     trader: Option<&'a str>,
     photo: Option<Shot<'a>>,
+    /// Ce que le clic droit peut cacher.
+    what: Option<What>,
+}
+
+/// Ce qui est sous la souris au clic droit.
+#[derive(Clone, PartialEq)]
+enum What {
+    Quest(String),
+    /// Avec la clé, pour une porte.
+    Kind(Kind, Option<String>),
+    Boss(String),
+    Loot(Loot),
+    Ground,
 }
 
 /// Photo du wiki à montrer au survol.
@@ -207,6 +224,7 @@ impl Overlay {
             layer: None,
             layer_map: String::new(),
             selected: None,
+            layers: false,
             goal: None,
             show_pin: false,
             recalled: Vec::new(),
@@ -214,6 +232,7 @@ impl Overlay {
             check_screen: true,
             activate: 0,
             loot,
+            menu: None,
         };
         Self {
             shared,
@@ -259,9 +278,11 @@ impl Overlay {
             self.shared.lock().visible = false;
             wake(&ctx);
         }
-        let (exits, all_exits, exit_scan) = {
+        let (exits, all_exits, exit_scan, side) = {
             let state = self.shared.lock();
-            (state.exits.clone(), state.all_exits, state.exit_scan)
+            let raid = state.raid.and(state.raid_map.clone());
+            let side = state.side().zip(raid);
+            (state.exits.clone(), state.all_exits, state.exit_scan, side)
         };
         let before = settings.clone();
         ctx.send_viewport_cmd_if_changed(settings.passthrough());
@@ -323,13 +344,14 @@ impl Overlay {
             exits: exits.as_ref(),
             all_exits,
             exit_scan,
+            side,
         };
         let current = data.as_deref().and_then(|data| {
             let map = frame.current_map(data)?;
             Some((data, map, data.config(&map.normalized_name)?))
         });
         if !frame.settings.locked {
-            frame.bar(ui, &mut map, data.as_deref(), current.map(|c| c.2));
+            frame.bar(ui, &mut map, data.as_deref());
         }
         match current {
             Some((data, game, config)) => frame.content(ui, &mut map, data, game, config),
@@ -358,16 +380,12 @@ impl Overlay {
             }
             state.settings.style = settings.style;
             state.settings.panel = settings.panel;
+            state.settings.needs = settings.needs;
             state.settings.filter = settings.filter;
             state.settings.quests = settings.quests;
-            state.settings.labels = settings.labels;
-            state.settings.quest_labels = settings.quest_labels;
-            state.settings.needs = settings.needs;
             state.settings.shown = settings.shown;
             state.settings.bosses = settings.bosses;
             state.settings.loot = settings.loot;
-            state.settings.bosses_open = settings.bosses_open;
-            state.settings.kinds_open = settings.kinds_open;
             state.settings.opacity = settings.opacity;
             state.settings.locked = settings.locked;
             wake(&ctx);
@@ -398,11 +416,13 @@ struct MapFrame<'a> {
     cache: &'a Path,
     opacity: f32,
     trail: &'a [Fix],
-    /// Objet épinglé depuis la page « Objets ».
+    /// Objet épinglé depuis la page « Encyclopédie ».
     pin: Option<&'a Pin>,
     fixes: u64,
     exits: Option<&'a Exits>,
     all_exits: bool,
+    /// Camp du joueur, et carte de la partie.
+    side: Option<(Side, String)>,
     exit_scan: ExitScan,
 }
 
@@ -457,20 +477,16 @@ impl MapFrame<'_> {
             .or(first)
     }
 
-    fn bar(
-        &mut self,
-        ui: &mut egui::Ui,
-        map: &mut MapUi,
-        data: Option<&Dataset>,
-        config: Option<&MapConfig>,
-    ) {
+    fn bar(&mut self, ui: &mut egui::Ui, map: &mut MapUi, data: Option<&Dataset>) {
         let frame = Frame::new()
             .fill(theme::BLACK)
             .inner_margin(Margin::symmetric(8, 5));
         egui::Panel::top("bar").frame(frame).show(ui, |ui| {
-            // Avant les boutons, pour qu'ils restent au-dessus.
-            let drag = ui.interact(ui.max_rect(), ui.scope_id().with("drag"), Sense::drag());
-            if drag.drag_started() {
+            // Avant les boutons, pour qu'ils restent au-dessus. `click_and_drag` attend un vrai
+            // mouvement : avec `drag` seul, appuyer sur un bouton déplaçait déjà la fenêtre.
+            let place = ui.scope_id().with("drag");
+            let drag = ui.interact(ui.max_rect(), place, Sense::click_and_drag());
+            if drag.drag_started_by(egui::PointerButton::Primary) {
                 ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
             }
             let lang = self.lang();
@@ -478,7 +494,7 @@ impl MapFrame<'_> {
             let narrow = ui.available_width() < 520.0;
             ui.horizontal(|ui| {
                 self.map_picker(ui, data, narrow);
-                self.display_menu(ui, map, config, narrow);
+                self.layers_button(ui, map, narrow);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let key = &self.settings.hotkey_toggle;
                     let hint = format!("{} ({key})", tr(lang, "Masquer", "Hide"));
@@ -539,68 +555,225 @@ impl MapFrame<'_> {
         });
     }
 
-    /// Tout ce qui règle l'aspect de la carte ; les marqueurs ont leur tiroir, en bas à droite.
-    fn display_menu(
+    /// Ouvre ou ferme le panneau d'affichage.
+    fn layers_button(&self, ui: &mut egui::Ui, map: &mut MapUi, narrow: bool) {
+        let lang = self.lang();
+        let text = if narrow {
+            "☰"
+        } else {
+            tr(lang, "Affichage", "Display")
+        };
+        let hint = tr(
+            lang,
+            "Choisir ce que la carte montre",
+            "Choose what the map shows",
+        );
+        if cell(ui, text, map.layers).on_hover_text(hint).clicked() {
+            map.layers = !map.layers;
+        }
+    }
+
+    /// Panneau d'affichage, à la place de la liste des quêtes : ce qui se montre ou se cache sur
+    /// la carte, en cases à image, pour tenir d'un coup d'œil sans défiler. Ce qui se règle une
+    /// fois (noms, objets à emmener) est dans les réglages.
+    fn layers(
+        &mut self,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        map: &mut MapUi,
+        game: &GameMap,
+        config: &MapConfig,
+    ) {
+        let lang = self.lang();
+        egui::Area::new(egui::Id::unique("map-corner"))
+            .fixed_pos(rect.min + Vec2::splat(10.0))
+            .constrain_to(rect)
+            .show(ctx, |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(316f32.min(rect.width() - 40.0));
+                    ui.horizontal(|ui| {
+                        ui.label(theme::title(tr(lang, "Affichage", "Display"), 16.0));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let hint = tr(lang, "Fermer (Échap)", "Close (Esc)");
+                            if cross(ui).on_hover_text(hint).clicked() {
+                                map.layers = false;
+                            }
+                        });
+                    });
+                    let height = (rect.height() - 80.0).max(80.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(height)
+                        .min_scrolled_height(height)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                            self.layer_groups(ui, map, game, config);
+                        });
+                });
+            });
+    }
+
+    fn layer_groups(
         &mut self,
         ui: &mut egui::Ui,
         map: &mut MapUi,
-        config: Option<&MapConfig>,
-        narrow: bool,
+        game: &GameMap,
+        config: &MapConfig,
     ) {
         let lang = self.lang();
-        let text = tr(lang, "Affichage", "View");
-        let button = egui::containers::menu::MenuButton::new(if narrow { "☰" } else { text });
-        let behavior = egui::containers::menu::MenuConfig::new()
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        button.config(behavior).ui(ui, |ui| {
-            self.style_picker(ui, config);
-            if ui
-                .button(tr(lang, "Voir toute la carte", "Show the whole map"))
-                .clicked()
-                && let Some(config) = config
-            {
+        ui.horizontal_wrapped(|ui| {
+            self.style_picker(ui, Some(config));
+            let text = tr(lang, "Voir toute la carte", "Show the whole map");
+            if ui.button(text).clicked() {
                 map.views.remove(&config.key);
             }
-            ui.separator();
-            ui.spacing_mut().item_spacing.y = 7.0;
-            let s = &mut *self.settings;
-            let text = tr(lang, "Objectifs de quête", "Quest objectives");
-            check(ui, &mut s.quests, text);
-            let filters = [
-                (Filter::Taken, tr(lang, "Prises", "Taken")),
-                (Filter::Available, tr(lang, "Disponibles", "Available")),
-                (Filter::All, tr(lang, "Toutes", "All")),
-            ];
-            choice(ui, &mut s.filter, &filters);
-            let text = tr(lang, "Noms des objectifs", "Objective names");
-            check(ui, &mut s.quest_labels, text);
-            let text = tr(lang, "Objets à emmener", "Items to bring");
-            check(ui, &mut s.needs, text);
-            check(ui, &mut s.labels, tr(lang, "Noms des lieux", "Place names"));
-            ui.label(tr(lang, "Noms des sorties", "Exit names"));
-            let names = [
-                (Names::Icon, tr(lang, "Aucun", "None")),
-                (Names::Short, tr(lang, "Courts", "Short")),
-                (Names::Full, tr(lang, "Complets", "Full")),
-            ];
-            choice(ui, &mut s.exit_names, &names);
-            let hint = tr(
-                lang,
-                "Repères au bord de la carte. La distance vient de la dernière position connue.",
-                "Marks on the edge of the map. The distance comes from the last known position.",
-            );
-            let text = tr(lang, "Sorties hors de la vue", "Exits out of view");
-            ui.label(text).on_hover_text(hint);
-            let names = [
-                (Names::Icon, tr(lang, "Distance", "Distance")),
-                (Names::Short, tr(lang, "+ nom court", "+ short name")),
-                (Names::Full, tr(lang, "+ nom", "+ name")),
-            ];
-            choice(ui, &mut s.far_names, &names);
-            ui.separator();
+        });
+        heading(ui, tr(lang, "Quêtes", "Quests"));
+        let s = &mut *self.settings;
+        let mut quests = s.quests.then_some(s.filter);
+        let filters = [
+            (None, tr(lang, "Aucune", "None")),
+            (Some(Filter::Taken), tr(lang, "Prises", "Taken")),
+            (
+                Some(Filter::Available),
+                tr(lang, "Disponibles", "Available"),
+            ),
+            (Some(Filter::All), tr(lang, "Toutes", "All")),
+        ];
+        if choice(ui, &mut quests, &filters) {
+            s.quests = quests.is_some();
+            s.filter = quests.unwrap_or(s.filter);
+        }
+        let exits = [
+            Kind::ExtractPmc,
+            Kind::ExtractScav,
+            Kind::ExtractShared,
+            Kind::Transit,
+        ];
+        self.kinds(ui, tr(lang, "Sorties", "Exits"), &exits, game);
+        if !game.bosses.is_empty() {
+            heading(ui, tr(lang, "Boss", "Bosses"));
+            ui.horizontal_wrapped(|ui| {
+                for boss in &game.bosses {
+                    let places = game.boss_places(&boss.name);
+                    let on = self.settings.bosses.contains(&boss.name);
+                    if boss_tile(ui, &mut map.tiles, boss, places, on, lang) {
+                        self.settings.toggle_boss(&boss.name);
+                    }
+                }
+            });
+        }
+        let places = [
+            Kind::Lock,
+            Kind::Switch,
+            Kind::Hazard,
+            Kind::SpawnPmc,
+            Kind::SpawnScav,
+        ];
+        self.kinds(ui, tr(lang, "Lieux", "Places"), &places, game);
+        self.containers_group(ui, map, game);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
             ui.label(tr(lang, "Opacité", "Opacity"));
             let percent = |value: f32| format!("{:.0} %", value * 100.0);
-            slider(ui, &mut s.opacity, 0.2..=1.0, 150.0, percent);
+            slider(ui, &mut self.settings.opacity, 0.2..=1.0, 150.0, percent);
+        });
+    }
+
+    /// Une case par type de marqueur présent sur la carte.
+    fn kinds(&mut self, ui: &mut egui::Ui, title: &str, kinds: &[Kind], game: &GameMap) {
+        let lang = self.lang();
+        let first = |kind: Kind| game.markers.iter().find(move |m| m.kind == kind);
+        let here = kinds.iter().filter_map(|kind| Some((*kind, first(*kind)?)));
+        let here: Vec<_> = here.collect();
+        if here.is_empty() {
+            return;
+        }
+        heading(ui, title);
+        ui.horizontal_wrapped(|ui| {
+            for (kind, marker) in here {
+                let on = self.settings.shown.contains(&kind);
+                let size = Vec2::new(TILE, 42.0);
+                let tile = tile(ui, size, on, kind_short(lang, kind), |painter, rect| {
+                    let color = kind_color(kind);
+                    if is_exit(kind) {
+                        badge(painter, rect.center(), marker, color);
+                    } else {
+                        painter.circle_filled(rect.center(), 6.0, color);
+                    }
+                });
+                let count = game.markers.iter().filter(|m| m.kind == kind).count();
+                let mut hint = format!("{} ({count})", kind_name(lang, kind));
+                if kind == Kind::Lock {
+                    hint.push('\n');
+                    hint.push_str(tr(
+                        lang,
+                        "Survoler une porte affiche sa photo, un clic l'agrandit.",
+                        "Hover a door to see its photo, click to enlarge it.",
+                    ));
+                }
+                if tile.on_hover_text(hint).clicked() {
+                    self.settings.toggle(kind);
+                    if kind == Kind::Lock {
+                        self.retry(&doors_key(&game.normalized_name));
+                    }
+                }
+            }
+        });
+    }
+
+    /// Un nouvel essai si le wiki n'avait pas répondu.
+    fn retry(&self, place: &str) {
+        let wiki = &mut self.shared.lock().wiki;
+        if matches!(wiki.get(place), Some(Wiki::Failed)) {
+            wiki.remove(place);
+        }
+    }
+
+    /// Une case par famille de conteneurs présente sur la carte. Trop nombreuses pour porter leur
+    /// nom : celui de la case survolée s'écrit à côté du titre.
+    fn containers_group(&mut self, ui: &mut egui::Ui, map: &MapUi, game: &GameMap) {
+        let lang = self.lang();
+        let mut counts = HashMap::new();
+        for container in &game.containers {
+            *counts.entry(container.loot).or_insert(0) += 1;
+        }
+        if counts.is_empty() {
+            return;
+        }
+        let photos = game.containers.iter().any(|c| c.photo.is_some());
+        let title = heading(ui, tr(lang, "Conteneurs", "Containers"));
+        ui.horizontal_wrapped(|ui| {
+            for loot in Loot::ALL {
+                let Some(count) = counts.get(&loot) else {
+                    continue;
+                };
+                let on = self.settings.loot.contains(&loot);
+                let tile = tile(ui, Vec2::new(36.0, 32.0), on, "", |painter, rect| {
+                    if let Some(icon) = map.loot.of_family(loot) {
+                        let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                        painter.image(icon.id(), rect, uv, Color32::WHITE);
+                    }
+                });
+                if tile.hovered() {
+                    let text = format!("{} ({count})", loot_name(lang, loot));
+                    let at = title.right_center() + Vec2::new(8.0, 0.0);
+                    let font = FontId::proportional(12.5);
+                    ui.painter()
+                        .text(at, Align2::LEFT_CENTER, text, font, theme::BONE);
+                }
+                if tile.clicked() {
+                    self.settings.toggle_loot(loot);
+                    self.retry(&caches_key(&game.normalized_name));
+                }
+                if photos && loot == Loot::Cache {
+                    tile.on_hover_text(tr(
+                        lang,
+                        "Survoler une cache affiche sa photo, un clic l'agrandit.",
+                        "Hover a cache to see its photo, click to enlarge it.",
+                    ));
+                }
+            }
         });
     }
 
@@ -683,14 +856,18 @@ impl MapFrame<'_> {
         {
             self.show_pin(rect, map, game, config, pin);
         }
+        let selected = map.selected.clone();
         self.map(ui, map, game, config, &quests);
+        // Un marqueur cliqué ouvre sa fiche, à la même place.
+        map.layers &= map.selected.is_none() || map.selected == selected;
         if !self.settings.passthrough() {
-            if let Some(places) = self.corner(ui.ctx(), rect, map, &quests, data, game) {
+            if map.layers {
+                self.layers(ui.ctx(), rect, map, game, config);
+            } else if let Some(places) = self.corner(ui.ctx(), rect, map, &quests, data, game) {
                 self.go_to(rect, map, config, &places);
                 ui.ctx().request_repaint();
             }
-            self.drawers(ui.ctx(), rect, map, game);
-            self.loot_buttons(ui.ctx(), rect, map, game);
+            self.status(ui.ctx(), rect, game);
             self.picture(ui.ctx(), rect, &mut map.tiles);
         }
     }
@@ -769,72 +946,9 @@ impl MapFrame<'_> {
                 quest: None,
                 trader: None,
                 photo: None,
+                what: None,
             });
         }
-    }
-
-    /// Coin en bas à gauche : un bouton par famille de conteneurs présente sur la carte.
-    fn loot_buttons(
-        &mut self,
-        ctx: &egui::Context,
-        rect: egui::Rect,
-        map: &mut MapUi,
-        game: &GameMap,
-    ) {
-        const SIZE: f32 = 26.0;
-        const GAP: f32 = 4.0;
-        let lang = self.lang();
-        let mut counts = HashMap::new();
-        for container in &game.containers {
-            *counts.entry(container.loot).or_insert(0) += 1;
-        }
-        if counts.is_empty() {
-            return;
-        }
-        // Le coin à droite est pris par les tiroirs.
-        let room = ((rect.width() - 270.0) / (SIZE + GAP))
-            .floor()
-            .clamp(2.0, 9.0);
-        egui::Area::new(egui::Id::unique("map-loot"))
-            .pivot(Align2::LEFT_BOTTOM)
-            .fixed_pos(rect.left_bottom() + Vec2::new(10.0, -10.0))
-            .constrain_to(rect)
-            .show(ctx, |ui| {
-                let frame = theme::glass_frame();
-                frame.show(ui, |ui| {
-                    ui.set_max_width(room * (SIZE + GAP) - GAP + 0.5);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-                        for loot in Loot::ALL {
-                            let Some(count) = counts.get(&loot) else {
-                                continue;
-                            };
-                            let on = self.settings.loot.contains(&loot);
-                            let icon = map.loot.of_family(loot);
-                            let button = loot_button(ui, icon, on, SIZE);
-                            let mut hint = format!("{} ({count})", loot_name(lang, loot));
-                            if loot == Loot::Cache
-                                && game.containers.iter().any(|c| c.photo.is_some())
-                            {
-                                hint += tr(
-                                    lang,
-                                    "\nSurvoler une cache affiche sa photo, un clic l'agrandit.",
-                                    "\nHover a cache to see its photo, click to enlarge it.",
-                                );
-                            }
-                            if button.on_hover_text(hint).clicked() {
-                                self.settings.toggle_loot(loot);
-                                // Un nouvel essai si le wiki n'avait pas répondu.
-                                let key = caches_key(&game.normalized_name);
-                                let wiki = &mut self.shared.lock().wiki;
-                                if let Some(Wiki::Failed) = wiki.get(&key) {
-                                    wiki.remove(&key);
-                                }
-                            }
-                        }
-                    });
-                });
-            });
     }
 
     /// Conteneurs des familles choisies ; renvoie celui sous la souris.
@@ -884,6 +998,7 @@ impl MapFrame<'_> {
             quest: None,
             trader: None,
             photo: container.photo.map(Shot::Cache),
+            what: Some(What::Loot(container.loot)),
         })
     }
 
@@ -1065,11 +1180,11 @@ impl MapFrame<'_> {
         }
     }
 
-    /// Coin en bas à droite : boss de la carte et interrupteurs des marqueurs, dans deux tiroirs.
-    fn drawers(&mut self, ctx: &egui::Context, rect: egui::Rect, map: &mut MapUi, game: &GameMap) {
+    /// Coin en bas à droite : extractions de la partie, objet épinglé.
+    fn status(&self, ctx: &egui::Context, rect: egui::Rect, game: &GameMap) {
         const WIDTH: f32 = 220.0;
         let lang = self.lang();
-        egui::Area::new(egui::Id::unique("map-drawers"))
+        egui::Area::new(egui::Id::unique("map-status"))
             .pivot(Align2::RIGHT_BOTTOM)
             // Au-dessus du crédit de la carte et du coin de redimensionnement.
             .fixed_pos(rect.right_bottom() + Vec2::new(-10.0, -22.0))
@@ -1078,14 +1193,6 @@ impl MapFrame<'_> {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing = Vec2::splat(4.0);
                 self.exit_status(ui, game);
-                if !self.trail.is_empty() {
-                    let text = tr(lang, "Effacer le trajet", "Clear trail");
-                    let text = RichText::new(text).size(11.5).color(PLAYER);
-                    if ui.button(text).clicked() {
-                        self.shared.lock().clear_trail();
-                        self.repaint.request_repaint();
-                    }
-                }
                 if let Some(pin) = self.pin {
                     let text = tr(lang, "Retirer", "Remove");
                     let text = format!("{text} : {}", pin.name);
@@ -1095,74 +1202,7 @@ impl MapFrame<'_> {
                         self.repaint.request_repaint();
                     }
                 }
-                if !game.bosses.is_empty() {
-                    let title = tr(lang, "Boss", "Bosses");
-                    let mut open = self.settings.bosses_open;
-                    drawer(ui, title, &mut open, |ui| {
-                        for boss in &game.bosses {
-                            let places = game.boss_places(&boss.name);
-                            let on = self.settings.bosses.contains(&boss.name);
-                            if boss_row(ui, &mut map.tiles, boss, places, on, lang) {
-                                self.settings.toggle_boss(&boss.name);
-                            }
-                        }
-                    });
-                    self.settings.bosses_open = open;
-                }
-                let mut open = self.settings.kinds_open;
-                let title = tr(lang, "Marqueurs", "Markers");
-                drawer(ui, title, &mut open, |ui| {
-                    ui.horizontal_wrapped(|ui| self.kinds(ui, game));
-                });
-                self.settings.kinds_open = open;
             });
-    }
-
-    /// Un interrupteur par type de marqueur, dans sa couleur.
-    fn kinds(&mut self, ui: &mut egui::Ui, game: &GameMap) {
-        let lang = self.lang();
-        // Le bouton « Boss » montre ou cache d'un coup tous ceux de la carte.
-        let bosses = game.bosses.iter().map(|b| &b.name);
-        let bosses: Vec<_> = bosses.filter(|b| game.boss_places(b) > 0).collect();
-        for kind in Kind::ALL {
-            if kind == Kind::Boss && bosses.is_empty() {
-                continue;
-            }
-            let on = match kind {
-                Kind::Boss => bosses.iter().all(|b| self.settings.bosses.contains(b)),
-                _ => self.settings.shown.contains(&kind),
-            };
-            let color = if on { Color32::BLACK } else { kind_color(kind) };
-            let text = RichText::new(kind_short(lang, kind))
-                .size(11.5)
-                .color(color);
-            let fill = if on { kind_color(kind) } else { theme::glass() };
-            let button = ui.add(egui::Button::new(text).fill(fill));
-            let mut hint = kind_name(lang, kind).to_owned();
-            if kind == Kind::Lock {
-                hint += tr(
-                    lang,
-                    "\nSurvoler une porte affiche sa photo, un clic l'agrandit.",
-                    "\nHover a door to see its photo, click to enlarge it.",
-                );
-            }
-            if button.on_hover_text(hint).clicked() {
-                if kind == Kind::Boss {
-                    self.settings.bosses.retain(|b| !bosses.contains(&b));
-                    if !on {
-                        self.settings.bosses.extend(bosses.iter().copied().cloned());
-                    }
-                } else {
-                    self.settings.toggle(kind);
-                    // Un nouvel essai si le wiki n'avait pas répondu.
-                    let place = doors_key(&game.normalized_name);
-                    let wiki = &mut self.shared.lock().wiki;
-                    if kind == Kind::Lock && matches!(wiki.get(&place), Some(Wiki::Failed)) {
-                        wiki.remove(&place);
-                    }
-                }
-            }
-        }
     }
 
     /// Objets à emmener pour les quêtes montrées sur la carte, avec de quoi les replier.
@@ -1235,7 +1275,7 @@ impl MapFrame<'_> {
         let wanted = matches!(view.status, Status::Taken | Status::Available)
             && match self.focus() {
                 Some(focus) => focus.id == quest.id,
-                None => !self.settings.quest_hidden(&quest.id, &quest.trader),
+                None => !self.settings.quest_hidden(&quest.id),
             };
         let pending = self.settings.pending(self.settings.mode);
         if (selected != Some(view.quest.id.as_str()) && !wanted)
@@ -1287,9 +1327,8 @@ impl MapFrame<'_> {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let close = cross(ui);
                         let hint = tr(lang, "Revenir à la liste", "Back to the list");
-                        let hidden = self.card().hide_button(ui, view.quest);
                         self.card().focus_button(ui, view.quest);
-                        if close.on_hover_text(hint).clicked() || hidden {
+                        if close.on_hover_text(hint).clicked() {
                             map.selected = None;
                         }
                         let title = RichText::new(&view.quest.name).strong();
@@ -1307,6 +1346,11 @@ impl MapFrame<'_> {
                         let clicked = self.card().quest_body(ui, &mut map.tiles, view, scope);
                         target = clicked.map(|o| places_on(o, game).collect());
                     });
+                // Masquée depuis son menu : plus rien à montrer d'elle.
+                let id = &view.quest.id;
+                if !self.settings.quest_hidden(id) && self.shared.lock().settings.quest_hidden(id) {
+                    map.selected = None;
+                }
             });
         });
         target
@@ -1328,19 +1372,14 @@ impl MapFrame<'_> {
         found
     }
 
-    /// Noms des quêtes de la carte ; un clic ouvre la fiche. Celles masquées une à une y restent,
-    /// estompées, avec l'œil qui les remet ; celles d'un marchand masqué n'y sont pas.
+    /// Noms des quêtes de la carte ; un clic ouvre la fiche. Celles qui sont masquées y restent,
+    /// estompées, avec l'œil qui les remet.
     fn quest_names(&mut self, ui: &mut egui::Ui, map: &mut MapUi, all: &[QuestView], height: f32) {
         let lang = self.lang();
         let focus = self.focus();
-        let listed = |v: &&QuestView| match focus {
-            Some(focus) => v.quest.id == focus.id,
-            None => !self.settings.trader_hidden(&v.quest.trader),
-        };
+        let listed = |v: &&QuestView| focus.is_none_or(|focus| v.quest.id == focus.id);
         let quests: Vec<_> = all.iter().filter(listed).collect();
-        let hidden = |v: &QuestView| {
-            focus.is_none() && self.settings.quest_hidden(&v.quest.id, &v.quest.trader)
-        };
+        let hidden = |v: &QuestView| focus.is_none() && self.settings.quest_hidden(&v.quest.id);
         let shown = quests.iter().filter(|v| !hidden(v)).count();
         let frame = theme::glass_frame();
         frame.show(ui, |ui| {
@@ -1390,8 +1429,7 @@ impl MapFrame<'_> {
                         ui.horizontal(|ui| {
                             trader_icon(ui, &mut map.tiles, &view.quest.trader);
                             let quest = view.quest;
-                            let hidden = focus.is_none()
-                                && self.settings.quest_hidden(&quest.id, &quest.trader);
+                            let hidden = focus.is_none() && self.settings.quest_hidden(&quest.id);
                             if !hidden {
                                 self.card().focus_button(ui, quest);
                             }
@@ -1408,6 +1446,7 @@ impl MapFrame<'_> {
                             let label = egui::Label::new(text.size(12.5).color(color)).truncate();
                             let row = ui.add(label.sense(Sense::click()));
                             let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            self.card().context(&row, view);
                             if row.clicked() {
                                 map.selected = Some(view.quest.id.clone());
                             }
@@ -1645,6 +1684,17 @@ impl MapFrame<'_> {
             let close = hits.iter().rev().filter(|h| distance(h) < REACH);
             close.min_by(|a, b| distance(a).total_cmp(&distance(b)))
         });
+        if response.secondary_clicked() {
+            let quest = near
+                .and_then(|h| h.quest)
+                .map(|q| What::Quest(q.to_owned()));
+            let what = quest.or_else(|| near.and_then(|h| h.what.clone()));
+            map.menu = Some(what.unwrap_or(What::Ground));
+        }
+        if let Some(what) = map.menu.clone() {
+            response.context_menu(|ui| self.context(ui, map, config, quests, &what));
+        }
+        let near = near.filter(|_| !response.context_menu_opened());
         if let Some(hit) = near {
             let photo = hit.photo.map(|shot| self.photo(game, shot));
             let facts = match hit.photo {
@@ -1718,6 +1768,88 @@ impl MapFrame<'_> {
         credits(&painter, rect, config);
     }
 
+    /// Menu du clic droit sur la carte.
+    fn context(
+        &mut self,
+        ui: &mut egui::Ui,
+        map: &mut MapUi,
+        config: &MapConfig,
+        quests: &[QuestView],
+        what: &What,
+    ) {
+        let lang = self.lang();
+        ui.set_min_width(190.0);
+        let title = |ui: &mut egui::Ui, text: &str| {
+            ui.label(RichText::new(text).size(12.5).color(GREY));
+        };
+        let hide = tr(lang, "Masquer de la carte", "Hide from the map");
+        match what {
+            What::Quest(id) => {
+                if let Some(view) = quests.iter().find(|v| v.quest.id == *id) {
+                    self.card().menu(ui, view);
+                }
+            }
+            What::Kind(kind, key) => {
+                title(ui, kind_name(lang, *kind));
+                if let Some(key) = key
+                    && ui.button(tr(lang, "Fiche de la clé", "Key page")).clicked()
+                {
+                    self.open_item(key);
+                }
+                if self.settings.shown.contains(kind) && ui.button(hide).clicked() {
+                    self.settings.toggle(*kind);
+                }
+            }
+            What::Boss(name) => {
+                title(ui, name);
+                if ui.button(hide).clicked() {
+                    self.settings.toggle_boss(name);
+                }
+            }
+            What::Loot(loot) => {
+                title(ui, loot_name(lang, *loot));
+                if ui.button(hide).clicked() {
+                    self.settings.toggle_loot(*loot);
+                }
+            }
+            What::Ground => {
+                let text = tr(lang, "Voir toute la carte", "Show the whole map");
+                if ui.button(text).clicked() {
+                    map.views.remove(&config.key);
+                }
+                let text = tr(lang, "Choisir ce qui est affiché", "Choose what is shown");
+                if ui.button(text).clicked() {
+                    map.layers = true;
+                }
+                if !self.trail.is_empty()
+                    && ui
+                        .button(tr(lang, "Effacer le trajet", "Clear trail"))
+                        .clicked()
+                {
+                    self.shared.lock().clear_trail();
+                    self.repaint.request_repaint();
+                }
+                let hidden = |v: &&QuestView| self.settings.quest_hidden(&v.quest.id);
+                let hidden: Vec<_> = quests.iter().filter(hidden).map(|v| &v.quest.id).collect();
+                if !hidden.is_empty() {
+                    let text = tr(
+                        lang,
+                        "Remettre les quêtes masquées",
+                        "Put hidden quests back",
+                    );
+                    if ui.button(format!("{text} ({})", hidden.len())).clicked() {
+                        let mut state = self.shared.lock();
+                        for id in hidden {
+                            state.settings.toggle_quest(id);
+                        }
+                        drop(state);
+                        self.card().changed();
+                    }
+                }
+            }
+        }
+    }
+
     /// Sorties montrées mais hors de la vue : leur icône au bord, dans leur direction, avec la
     /// distance au joueur si elle est connue, et leur nom selon les réglages.
     fn far_exits<'d>(
@@ -1737,7 +1869,7 @@ impl MapFrame<'_> {
         // Les panneaux posés sur la carte cacheraient les repères.
         let mut panels = Vec::new();
         if !self.settings.passthrough() {
-            let ids = ["map-corner", "map-loot", "map-drawers"].map(egui::Id::unique);
+            let ids = ["map-corner", "map-status"].map(egui::Id::unique);
             let areas = ids.map(|id| painter.ctx().memory(|m| m.area_rect(id)));
             panels.extend(areas.into_iter().flatten());
             let floors = config.floors().len();
@@ -1854,8 +1986,20 @@ impl MapFrame<'_> {
                     |(kind, key): &(Kind, String)| *kind == marker.kind && *key == marker.key;
                 exits.keys.iter().any(mine)
             }
+            None if !self.all_exits && self.other_side(marker.kind, game) => false,
             _ if marker.kind == Kind::Boss => self.settings.bosses.contains(&marker.key),
             _ => self.settings.shown.contains(&marker.kind),
+        }
+    }
+
+    /// Extraction de l'autre camp, inutile dans cette partie.
+    fn other_side(&self, kind: Kind, game: &GameMap) -> bool {
+        let here = self.side.as_ref();
+        let side = here.filter(|(_, map)| *map == game.normalized_name);
+        match side {
+            Some((Side::Pmc, _)) => kind == Kind::ExtractScav,
+            Some((Side::Scav, _)) => kind == Kind::ExtractPmc,
+            None => false,
         }
     }
 
@@ -1883,6 +2027,35 @@ impl MapFrame<'_> {
                 )
             };
             let text = small(text, kind_color(Kind::ExtractPmc));
+            if ui.button(text).on_hover_text(hint).clicked() {
+                self.shared.lock().all_exits = !self.all_exits;
+                self.repaint.request_repaint();
+            }
+        }
+        let side = self.side.as_ref();
+        if let Some((side, _)) =
+            side.filter(|(_, map)| here.is_none() && *map == game.normalized_name)
+        {
+            let kind = match side {
+                Side::Pmc => Kind::ExtractPmc,
+                Side::Scav => Kind::ExtractScav,
+            };
+            let (text, hint) = if self.all_exits {
+                (
+                    tr(lang, "Toutes les extractions", "All extracts"),
+                    tr(
+                        lang,
+                        "Cacher celles de l'autre camp",
+                        "Hide the other side's",
+                    ),
+                )
+            } else {
+                (
+                    kind_name(lang, kind),
+                    tr(lang, "Afficher toutes les extractions", "Show all extracts"),
+                )
+            };
+            let text = small(text.to_owned(), kind_color(kind));
             if ui.button(text).on_hover_text(hint).clicked() {
                 self.shared.lock().all_exits = !self.all_exits;
                 self.repaint.request_repaint();
@@ -1929,7 +2102,11 @@ impl MapFrame<'_> {
         }
         // L'image ouverte se ferme d'abord.
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.shared.lock().picture.is_none() {
-            map.selected = None;
+            if map.layers {
+                map.layers = false;
+            } else {
+                map.selected = None;
+            }
         }
         let step = ui.input(|i| {
             i32::from(i.key_pressed(egui::Key::PageUp))
@@ -2078,6 +2255,7 @@ impl MapFrame<'_> {
             quest: None,
             trader: None,
             photo,
+            what: Some(What::Kind(marker.kind, door.then(|| marker.key.clone()))),
         }
     }
 
@@ -2176,6 +2354,7 @@ impl MapFrame<'_> {
             quest: None,
             trader: None,
             photo: None,
+            what: Some(What::Boss(marker.key.clone())),
         }
     }
 
@@ -2275,6 +2454,7 @@ impl MapFrame<'_> {
                     quest: Some(&quest.id),
                     trader: Some(&quest.trader),
                     photo: None,
+                    what: None,
                 });
             }
         }
@@ -2388,23 +2568,56 @@ pub fn floor_of(config: &MapConfig, x: f64, z: f64, bottom: f64, top: f64) -> Op
     config.layer_at(x, z, bottom, top)
 }
 
-/// Cadre dont un clic sur le titre montre ou cache le contenu.
-fn drawer(ui: &mut egui::Ui, title: &str, open: &mut bool, content: impl FnOnce(&mut egui::Ui)) {
-    let frame = theme::glass_frame();
-    frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let title = RichText::new(title).size(12.5);
-        let header = egui::CollapsingHeader::new(title)
-            .open(Some(*open))
-            .show_unindented(ui, content);
-        if header.header_response.clicked() {
-            *open = !*open;
-        }
-    });
+/// Largeur d'une case nommée : cinq par rangée dans le panneau d'affichage.
+const TILE: f32 = 60.0;
+
+/// Titre d'un groupe du panneau d'affichage ; renvoie sa place.
+fn heading(ui: &mut egui::Ui, text: &str) -> egui::Rect {
+    ui.add_space(4.0);
+    let text = RichText::new(text).size(13.5).color(theme::BRIGHT);
+    ui.label(text).rect
+}
+
+/// Case à image du panneau d'affichage : coin replié quand elle est active, estompée sinon.
+fn tile(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    on: bool,
+    text: &str,
+    picture: impl FnOnce(&egui::Painter, egui::Rect),
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (fill, edge, ink) = look(on, response.hovered(), true);
+    let inside = egui::StrokeKind::Inside;
+    let mut painter = ui.painter_at(rect);
+    painter.rect(rect, 0.0, fill, Stroke::new(1.0, edge), inside);
+    let mut place = rect.shrink(4.0);
+    if !text.is_empty() {
+        // Un nom un peu long rétrécit ; au-delà, il est abrégé.
+        let room = rect.width() - 6.0;
+        let whole = painter.layout_no_wrap(text.to_owned(), FontId::proportional(11.0), ink);
+        let font = FontId::proportional((11.0 * room / whole.size().x).clamp(9.5, 11.0));
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = painter.layout_job(job);
+        place.max.y -= galley.size().y;
+        let left = (rect.width() - galley.size().x) / 2.0;
+        let at = rect.left_bottom() + Vec2::new(left.max(3.0), -galley.size().y - 3.0);
+        painter.galley(at, galley, ink);
+    }
+    let side = place.width().min(place.height());
+    let place = egui::Rect::from_center_size(place.center(), Vec2::splat(side));
+    if on {
+        theme::fold(&painter, rect, 7.0);
+    } else if !response.hovered() {
+        painter.multiply_opacity(0.5);
+    }
+    picture(&painter, place);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// « 60 % », ou « 30–40 % » si plusieurs groupes ont des chances différentes.
-fn chance_text(chances: &[f64]) -> Option<String> {
+pub(crate) fn chance_text(chances: &[f64]) -> Option<String> {
     let percent = |chance: &f64| format!("{:.0}", chance * 100.0);
     let (most, least) = (percent(chances.first()?), percent(chances.last()?));
     Some(if most == least {
@@ -2414,9 +2627,9 @@ fn chance_text(chances: &[f64]) -> Option<String> {
     })
 }
 
-/// Portrait, nom et chance d'apparition d'un boss, de jour et de nuit si elle change.
+/// Portrait, nom et chance d'apparition d'un boss ; le détail est au survol.
 /// Vrai si un clic demande de montrer ou de cacher ses lieux d'apparition.
-fn boss_row(
+fn boss_tile(
     ui: &mut egui::Ui,
     tiles: &mut Tiles,
     boss: &Boss,
@@ -2424,44 +2637,43 @@ fn boss_row(
     on: bool,
     lang: Lang,
 ) -> bool {
-    let day = Color32::from_rgb(255, 205, 90);
-    let night = Color32::from_rgb(140, 170, 255);
-    // Dessinés de droite à gauche.
-    let parts = if boss.day == boss.night {
-        vec![("", boss.day.as_slice(), GREY)]
-    } else {
-        vec![
-            (tr(lang, "nuit", "night"), boss.night.as_slice(), night),
-            (tr(lang, "jour", "day"), boss.day.as_slice(), day),
-        ]
-    };
-    // Peint après coup, quand la taille de la ligne est connue.
-    let back = ui.painter().add(Shape::Noop);
-    let row = ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-        if let Some(url) = &boss.portrait {
-            paint_image(ui.painter(), rect, tiles, url);
-        }
-        let name = RichText::new(&boss.name).size(12.5);
-        ui.label(if on && places > 0 {
-            name.color(Color32::WHITE)
-        } else {
-            name
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            for (when, chances, color) in parts {
-                let Some(chance) = chance_text(chances) else {
-                    continue;
-                };
-                let red = kind_color(Kind::Boss);
-                ui.label(RichText::new(chance).size(12.5).strong().color(red));
-                if !when.is_empty() {
-                    ui.label(RichText::new(when).size(11.0).color(color));
-                }
+    let can = places > 0;
+    let day = chance_text(&boss.day);
+    let night = chance_text(&boss.night);
+    let size = Vec2::new(TILE, 58.0);
+    let tile = ui.add_enabled_ui(can, |ui| {
+        tile(ui, size, on && can, &boss.name, |painter, rect| {
+            if let Some(url) = &boss.portrait {
+                paint_image(painter, rect, tiles, url);
             }
-        });
+            let ink = if day.is_none() {
+                Color32::from_rgb(140, 170, 255)
+            } else {
+                theme::BRIGHT
+            };
+            if let Some(chance) = day.as_ref().or(night.as_ref()) {
+                let font = theme::heavy(11.0);
+                let galley = painter.layout_no_wrap(chance.clone(), font, ink);
+                let corner = rect.right_bottom() + Vec2::new(12.0, 0.0);
+                let back = egui::Rect::from_min_max(corner - galley.size(), corner).expand(1.0);
+                painter.rect_filled(back, 0.0, theme::BLACK);
+                painter.galley(corner - galley.size(), galley, ink);
+            }
+        })
     });
-    let mut hints = vec![match (places, on) {
+    let tile = tile.inner;
+    let mut hints = vec![boss.name.clone()];
+    if day != night {
+        let named = [
+            (tr(lang, "Jour", "Day"), &day),
+            (tr(lang, "Nuit", "Night"), &night),
+        ];
+        let named = named.into_iter();
+        let parts =
+            named.filter_map(|(when, chance)| Some(format!("{when} : {}", chance.as_ref()?)));
+        hints.push(parts.collect::<Vec<_>>().join(", "));
+    }
+    hints.push(match (places, on) {
         (0, _) => tr(
             lang,
             "Lieu d'apparition inconnu sur cette carte",
@@ -2482,7 +2694,7 @@ fn boss_row(
             "Click: hide its spawn locations",
         )
         .to_owned(),
-    }];
+    });
     if boss.day.is_empty() {
         let text = tr(
             lang,
@@ -2500,24 +2712,9 @@ fn boss_row(
         );
         hints.push(format!("{groups} {text}"));
     }
-    // Par-dessus les textes, pour que toute la ligne soit cliquable.
-    let can = places > 0;
-    let sense = if can { Sense::click() } else { Sense::hover() };
-    let id = row.response.id.with(("boss", &boss.name));
-    let mut row = ui.interact(row.response.rect, id, sense);
-    let red = kind_color(Kind::Boss);
-    let fill = match (can && on, can && row.hovered()) {
-        (true, _) => red.gamma_multiply(0.3),
-        (false, true) => Color32::from_white_alpha(20),
-        (false, false) => Color32::TRANSPARENT,
-    };
-    let area = row.rect.expand(2.0);
-    ui.painter().set(back, Shape::rect_filled(area, 3.0, fill));
-    if can {
-        row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
-    let clicked = row.clicked();
-    row.on_hover_text(hints.join("\n"));
+    let hint = hints.join("\n");
+    let clicked = tile.clicked();
+    tile.on_hover_text(&hint).on_disabled_hover_text(hint);
     clicked
 }
 
@@ -2771,29 +2968,6 @@ impl LootIcons {
             Loot::Register => "cash-register",
         })
     }
-}
-
-/// Interrupteur carré à icône : estompé quand il est éteint.
-fn loot_button(
-    ui: &mut egui::Ui,
-    icon: Option<&egui::TextureHandle>,
-    on: bool,
-    size: f32,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-    let fill = match (on, response.hovered()) {
-        (true, _) => theme::EDGE,
-        (false, true) => Color32::from_white_alpha(30),
-        (false, false) => Color32::from_white_alpha(8),
-    };
-    ui.painter().rect_filled(rect, 4.0, fill);
-    if let Some(icon) = icon {
-        let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        let bright = on || response.hovered();
-        let tint = Color32::from_white_alpha(if bright { 255 } else { 110 });
-        ui.painter().image(icon.id(), rect.shrink(3.0), uv, tint);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Fenêtre verrouillée : le cadenas, en haut à droite, est tout ce qui reste de la barre.

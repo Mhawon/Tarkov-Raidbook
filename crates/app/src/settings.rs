@@ -43,6 +43,16 @@ pub enum Names {
     Full,
 }
 
+/// Objet suivi au marché, dans un mode de jeu : PvP et PvE ont leurs prix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Watch {
+    pub mode: GameMode,
+    pub item: String,
+    /// Prévenir quand l'offre la plus basse descend à ce prix.
+    #[serde(default)]
+    pub below: Option<u64>,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -68,6 +78,10 @@ pub struct Settings {
     pub clean_shots: bool,
     /// Lire à l'écran, en début de partie, la liste des extractions.
     pub read_exits: bool,
+    /// Lire les écrans de fin de partie.
+    pub read_end: bool,
+    /// Lire les niveaux des constructions quand la planque est ouverte dans le jeu.
+    pub read_hideout: bool,
     /// Lire à l'écran, pendant la partie, les notifications d'étape terminée.
     pub read_steps: bool,
     /// Reporter dans le profil les quêtes prises, rendues ou échouées dans le jeu.
@@ -78,6 +92,16 @@ pub struct Settings {
     pub game_dir: String,
     pub hotkey_toggle: String,
     pub hotkey_lock: String,
+    /// Prix de l'objet inspecté, par-dessus le jeu.
+    pub prices: bool,
+    pub hotkey_prices: String,
+    /// La souris traverse la fenêtre de prix.
+    pub price_position: Option<[f32; 2]>,
+    /// Objets suivis dans la page « Marché ».
+    pub watched: Vec<Watch>,
+    /// Offres et prix minimum de ses classements.
+    pub market_offers: u32,
+    pub market_price: u64,
     /// Fenêtre de la carte.
     pub position: [f32; 2],
     pub size: [f32; 2],
@@ -97,8 +121,7 @@ pub struct Settings {
     /// Noms des quêtes sur la carte, dépliés ou non.
     pub panel: bool,
     pub filter: Filter,
-    /// Marchands (identifiants) dont les quêtes sont masquées, puis quêtes masquées une à une.
-    pub hidden_traders: Vec<String>,
+    /// Quêtes masquées de la carte.
     pub hidden_quests: Vec<String>,
     /// La seule quête à montrer sur la carte.
     pub focus: Option<String>,
@@ -115,11 +138,8 @@ pub struct Settings {
     pub shown: Vec<Kind>,
     /// Noms des boss dont les lieux d'apparition sont sur la carte.
     pub bosses: Vec<String>,
-    /// Familles de conteneurs montrées, en bas à gauche.
+    /// Familles de conteneurs montrées.
     pub loot: Vec<Loot>,
-    /// Tiroirs du coin en bas à droite, ouverts ou non.
-    pub bosses_open: bool,
-    pub kinds_open: bool,
 }
 
 impl Default for Settings {
@@ -137,6 +157,8 @@ impl Default for Settings {
             follow: true,
             clean_shots: true,
             read_exits: true,
+            read_end: true,
+            read_hideout: true,
             read_steps: false,
             auto_quests: true,
             check_updates: true,
@@ -145,6 +167,12 @@ impl Default for Settings {
             pending_pve: Pending::default(),
             hotkey_toggle: "F3".to_owned(),
             hotkey_lock: "F4".to_owned(),
+            prices: false,
+            hotkey_prices: "F2".to_owned(),
+            price_position: None,
+            watched: Vec::new(),
+            market_offers: 10,
+            market_price: 10_000,
             position: DEFAULT_POSITION,
             size: DEFAULT_SIZE,
             dashboard_position: None,
@@ -157,7 +185,6 @@ impl Default for Settings {
             style: Style::default(),
             panel: true,
             filter: Filter::Taken,
-            hidden_traders: Vec::new(),
             hidden_quests: Vec::new(),
             focus: None,
             quests: true,
@@ -168,8 +195,6 @@ impl Default for Settings {
             needs: true,
             bosses: Vec::new(),
             loot: Vec::new(),
-            bosses_open: true,
-            kinds_open: false,
             shown: vec![Kind::ExtractPmc, Kind::ExtractShared, Kind::Transit],
         }
     }
@@ -214,8 +239,32 @@ impl Settings {
         flip(&mut self.bosses, name.to_owned());
     }
 
-    pub fn toggle_trader(&mut self, trader: &str) {
-        flip(&mut self.hidden_traders, trader.to_owned());
+    pub fn toggle_watched(&mut self, item: &str) {
+        if self.watches(item) {
+            let mode = self.mode;
+            self.watched
+                .retain(|w| (w.mode, w.item.as_str()) != (mode, item));
+        } else {
+            self.watched.push(Watch {
+                mode: self.mode,
+                item: item.to_owned(),
+                below: None,
+            });
+        }
+    }
+
+    pub fn watches(&self, item: &str) -> bool {
+        let mut all = self.watched.iter();
+        all.any(|w| w.mode == self.mode && w.item == item)
+    }
+
+    /// Prix sous lequel prévenir, pour un objet déjà suivi.
+    pub fn alert(&mut self, item: &str, below: Option<u64>) {
+        let mode = self.mode;
+        let mut all = self.watched.iter_mut();
+        if let Some(watch) = all.find(|w| w.mode == mode && w.item == item) {
+            watch.below = below;
+        }
     }
 
     /// Ne montre que cette quête, ou de nouveau toutes.
@@ -227,13 +276,8 @@ impl Settings {
         flip(&mut self.hidden_quests, id.to_owned());
     }
 
-    pub fn trader_hidden(&self, trader: &str) -> bool {
-        self.hidden_traders.iter().any(|t| t == trader)
-    }
-
-    /// Masquée une à une, ou avec toutes celles de son marchand.
-    pub fn quest_hidden(&self, id: &str, trader: &str) -> bool {
-        self.trader_hidden(trader) || self.hidden_quests.iter().any(|q| q == id)
+    pub fn quest_hidden(&self, id: &str) -> bool {
+        self.hidden_quests.iter().any(|q| q == id)
     }
 
     pub fn load(dir: &Path) -> Self {
@@ -331,15 +375,26 @@ mod tests {
     }
 
     #[test]
-    fn quests_are_hidden_one_by_one_or_by_trader() {
+    fn quests_are_hidden_one_by_one() {
         let mut settings = Settings::default();
-        assert!(!settings.quest_hidden("q", "btr"));
         settings.toggle_quest("q");
-        settings.toggle_trader("btr");
-        assert!(settings.quest_hidden("q", "prapor") && settings.quest_hidden("r", "btr"));
-        assert!(!settings.quest_hidden("r", "prapor"));
-        settings.toggle_trader("btr");
-        assert!(settings.quest_hidden("q", "btr") && !settings.quest_hidden("r", "btr"));
+        assert!(settings.quest_hidden("q") && !settings.quest_hidden("r"));
+        settings.toggle_quest("q");
+        assert!(!settings.quest_hidden("q"));
+    }
+
+    #[test]
+    fn each_mode_watches_its_own_items() {
+        let mut settings = Settings::default();
+        settings.toggle_watched("a");
+        settings.alert("a", Some(5));
+        settings.mode = GameMode::Pve;
+        assert!(!settings.watches("a"));
+        settings.alert("a", None);
+        settings.toggle_watched("a");
+        settings.toggle_watched("a");
+        settings.mode = GameMode::Regular;
+        assert!(settings.watches("a") && settings.watched[0].below == Some(5));
     }
 
     #[test]

@@ -24,7 +24,7 @@ fn hand(response: Response) -> Response {
 }
 
 /// Fond, bord et texte selon l'état.
-fn look(on: bool, hovered: bool, enabled: bool) -> (Color32, Color32, Color32) {
+pub fn look(on: bool, hovered: bool, enabled: bool) -> (Color32, Color32, Color32) {
     match (on, hovered) {
         _ if !enabled => (BLACK, RAISED, EDGE),
         (true, _) => (CHOSEN, MUTED, BRIGHT),

@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::extracts::{mistakes, simplify};
 use crate::game::{GameData, Quest};
 use crate::profile::{MAX_LEVEL, Profile, QuestState, Rules};
+use crate::story::{Chapter, ChapterRecord, StoryStep};
 
 /// État d'une quête d'après le fond de sa ligne : bleu si elle est terminée, orange si elle est en
 /// cours, rouge si elle ne peut pas encore être prise.
@@ -59,9 +60,27 @@ pub struct Reading {
     accepted: BTreeSet<Vec<String>>,
     /// Lignes de cet onglet absentes du catalogue.
     unknown: Vec<String>,
+    /// Chapitres de l'histoire ouverts un par un.
+    pub story: BTreeMap<String, ChapterRecord>,
 }
 
 impl Reading {
+    /// Ajoute ce que montre un chapitre ouvert. `done` : aucune valeur si l'état n'a pas été
+    /// reconnu.
+    pub fn chapter(&mut self, name: &str, done: Option<bool>, steps: &[StoryStep]) {
+        let id = Chapter::named(name).map(|c| c.id.to_owned());
+        // Un chapitre inconnu garde son nom, lu parfois avec une faute.
+        let id = id
+            .or_else(|| self.story.keys().find(|k| same_name(k, name)).cloned())
+            .unwrap_or_else(|| name.to_owned());
+        let record = self.story.entry(id).or_default();
+        if record.name.is_empty() {
+            name.clone_into(&mut record.name);
+        }
+        record.done = done.unwrap_or(record.done);
+        record.merge(steps);
+    }
+
     /// Ajoute une ligne de la liste. `found` : le résultat de `named_quests`.
     pub fn add(&mut self, found: &[&Quest], row: Option<Row>) {
         self.seen.extend(found.iter().map(|q| q.id.clone()));
@@ -107,6 +126,7 @@ impl Reading {
             && self.traders.values().all(nothing)
             && self.quests.is_empty()
             && self.accepted.is_empty()
+            && self.story.is_empty()
     }
 
     /// Profil corrigé d'après cette lecture, à montrer avant de l'accepter.
@@ -127,6 +147,7 @@ impl Reading {
                 profile.traders.insert(id.clone(), record);
             }
         }
+        profile.add_story(&self.story);
         let known = |id: &String| game.quest(id);
         let (mut done, mut taken, mut doubtful) = (Vec::new(), Vec::new(), Vec::new());
         let faction = profile.faction.clone();

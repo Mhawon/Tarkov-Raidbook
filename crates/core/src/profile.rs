@@ -3,13 +3,17 @@
 //! Écrit d'après les données publiques de tarkov.dev. Le code de TarkovTracker est sous GPL : ne
 //! rien en reprendre.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::chain::gather;
 use crate::game::{GameData, Quest, Trader, TraderNeed};
 use crate::quests::QuestView;
+use crate::raid::Raid;
+use crate::screen::same_name;
+use crate::story::ChapterRecord;
 
 pub const MAX_LEVEL: u32 = 79;
 
@@ -94,6 +98,17 @@ pub struct Profile {
     pub seen: u64,
     /// Quêtes terminées puis reprises dans le jeu ces derniers jours, et quand.
     pub retaken: Vec<(String, u64)>,
+    /// Chapitres de l'histoire lus dans le jeu, par `Chapter::id`, ou par leur nom s'il est inconnu.
+    pub story: BTreeMap<String, ChapterRecord>,
+    /// Niveau de chaque construction de la planque.
+    pub hideout: BTreeMap<String, u32>,
+    /// Recettes du cercle des cultistes déjà faites, par `Ritual::key`.
+    pub rituals: BTreeSet<String>,
+    /// Parties jouées, de la plus ancienne à la plus récente.
+    pub raids: Vec<Arc<Raid>>,
+    /// Début de la dernière partie notée : les journaux plus anciens ont déjà été repris, et une
+    /// partie retirée à la main ne revient pas.
+    pub raids_since: u64,
 }
 
 impl Default for Profile {
@@ -109,11 +124,69 @@ impl Default for Profile {
             owned: BTreeMap::new(),
             seen: 0,
             retaken: Vec::new(),
+            story: BTreeMap::new(),
+            hideout: BTreeMap::new(),
+            rituals: BTreeSet::new(),
+            raids: Vec::new(),
+            raids_since: 0,
         }
     }
 }
 
 impl Profile {
+    /// Ajoute une partie. Les plus anciennes s'en vont, le fichier est relu à chaque lancement.
+    pub fn add_raid(&mut self, raid: Raid) {
+        self.raids_since = self.raids_since.max(raid.at);
+        self.raids.push(Arc::new(raid));
+        self.trim_raids();
+    }
+
+    fn trim_raids(&mut self) {
+        const KEPT: usize = 1000;
+        let extra = self.raids.len().saturating_sub(KEPT);
+        self.raids.drain(..extra);
+    }
+
+    /// Parties retrouvées dans les journaux ; renvoie le nombre de nouvelles.
+    pub fn add_past_raids(&mut self, past: Vec<Raid>) -> usize {
+        /// Écart entre l'heure du journal et celle où l'outil l'a lu.
+        const SLACK: u64 = 60_000;
+        let read = self.raids_since;
+        if read == 0 {
+            // Première reprise : ce qui n'a rien de plus que les journaux en revient mieux daté.
+            self.raids.retain(|r| {
+                r.end.is_some() || r.exp.is_some() || r.kills.is_some() || !r.stats.is_empty()
+            });
+        }
+        let mut added = 0;
+        for raid in past.into_iter().filter(|r| r.at > read) {
+            self.raids_since = self.raids_since.max(raid.at);
+            let end = |r: &Raid| r.at + r.seconds * 1000;
+            // Suivie en direct, peut-être depuis son milieu.
+            let same = |r: &&mut Arc<Raid>| r.at < end(&raid) + SLACK && raid.at < end(r) + SLACK;
+            if let Some(known) = self.raids.iter_mut().find(same) {
+                if known.side.is_none() && raid.side.is_some() {
+                    Arc::make_mut(known).side = raid.side;
+                }
+                continue;
+            }
+            self.raids.push(Arc::new(raid));
+            added += 1;
+        }
+        self.raids.sort_by_key(|r| r.at);
+        self.trim_raids();
+        added
+    }
+
+    pub fn raid(&self, at: u64) -> Option<&Arc<Raid>> {
+        self.raids.iter().rev().find(|r| r.at == at)
+    }
+
+    pub fn edit_raid(&mut self, at: u64) -> Option<&mut Raid> {
+        let raid = self.raids.iter_mut().rev().find(|r| r.at == at);
+        raid.map(Arc::make_mut)
+    }
+
     pub fn state(&self, id: &str) -> Option<QuestState> {
         self.quests.get(id).map(|q| q.state)
     }
@@ -190,6 +263,19 @@ impl Profile {
             gains.retain(|g| g.at + KEEP_GAINS > at);
             let amount = sign * amount;
             gains.push(Gain { at, amount });
+        }
+    }
+
+    /// Ajoute des chapitres lus dans le jeu ; les étapes qui n'ont pas été revues restent.
+    pub fn add_story(&mut self, read: &BTreeMap<String, ChapterRecord>) {
+        for (id, seen) in read {
+            // Le même chapitre inconnu, lu une autre fois.
+            let twin = self.story.keys().find(|k| same_name(k, id)).cloned();
+            let record = self.story.entry(twin.unwrap_or_else(|| id.clone()));
+            let record = record.or_default();
+            record.name.clone_from(&seen.name);
+            record.done = seen.done;
+            record.merge(&seen.steps);
         }
     }
 
@@ -618,6 +704,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn past_raids_come_once() {
+        let raid = |at: u64, minutes: u64| Raid {
+            at: at * 60_000,
+            seconds: minutes * 60,
+            ..Raid::default()
+        };
+        let mut profile = Profile::default();
+        // Suivie en direct depuis son milieu, sans le camp.
+        let mut live = raid(110, 20);
+        live.end = Some(crate::raid::End::Survived);
+        profile.raids.push(Arc::new(live));
+        // Fausse partie notée par une version d'essai.
+        profile.raids.push(Arc::new(raid(500, 0)));
+        let past = |more: &[Raid]| {
+            let mut all = vec![raid(10, 30), raid(100, 30), raid(140, 5)];
+            all[1].side = Some(crate::raid::Side::Scav);
+            all.extend_from_slice(more);
+            all
+        };
+        assert_eq!(profile.add_past_raids(past(&[])), 2);
+        let starts = |p: &Profile| p.raids.iter().map(|r| r.at / 60_000).collect::<Vec<_>>();
+        assert_eq!(starts(&profile), [10, 110, 140]);
+        assert!(profile.raids[1].side.is_some());
+        // Retirée à la main, elle ne revient pas.
+        profile.raids.remove(0);
+        assert_eq!(profile.add_past_raids(past(&[raid(200, 9)])), 1);
+        assert_eq!(starts(&profile), [110, 140, 200]);
+    }
+
     fn profile(quests: &[(&str, QuestState)]) -> Profile {
         let mut profile = Profile::default();
         for (id, state) in quests {
@@ -644,6 +760,7 @@ mod tests {
                 id: "t".into(),
                 levels: vec![level(1, 0, 0.0), level(2, 6, 0.2), level(3, 21, 0.5)],
             }],
+            stations: vec![],
             skipped: 0,
         }
     }

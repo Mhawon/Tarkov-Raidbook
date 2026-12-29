@@ -1,11 +1,17 @@
 //! Lecture du texte d'une image, avec PP-OCRv6 tiny : une détection des lignes, puis la lecture
 //! de chacune. En pur Rust, sans Windows ni interface.
 
+mod badges;
+mod inspect;
+
 use std::sync::Arc;
 
 use rten::{Model, RunOptions, ThreadPool};
 use rten_tensor::prelude::*;
 use rten_tensor::{NdTensor, NdTensorView};
+
+pub use badges::{Badge, Glyph, find_badges};
+pub use inspect::{TitleBar, find_title_bars};
 
 const DETECTOR: &[u8] = include_bytes!("../../../assets/models/ppocrv6_tiny_det.onnx");
 const READER: &[u8] = include_bytes!("../../../assets/models/ppocrv6_tiny_rec.onnx");

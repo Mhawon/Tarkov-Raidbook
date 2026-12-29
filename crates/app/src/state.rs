@@ -7,14 +7,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tmo_core::{
-    Article, Catalog, Client, Dataset, Error, ExitPage, GameMode, Kind, Objective, Pos, Profile,
-    Progress, QuestEvent, QuestRecord, QuestState, Store, WikiImage, article, cache_images,
-    door_images, exit_pages, finished_steps, load_catalog, now, quest_images, visited,
+    Article, Catalog, Client, Dataset, End, Error, ExitPage, GameMap, GameMode, Kind, Objective,
+    Pos, Profile, Progress, QuestEvent, QuestRecord, QuestState, Raid, Ritual, Side, Store,
+    StoryPage, WikiImage, article, cache_images, door_images, exit_pages, finished_steps,
+    load_catalog, now, quest_images, visited,
 };
 
 use crate::engine::Command;
 use crate::hotkey::Action;
+use crate::journal::Past;
+use crate::market::Market;
 use crate::position::Fix;
+use crate::prices::Prices;
 use crate::report::{Outcome, Report, Start, outcome};
 use crate::settings::{Pending, Settings};
 use crate::store;
@@ -26,6 +30,8 @@ use crate::update::{Ask, Update};
 const RESYNC_SCAN: Duration = Duration::from_secs(45);
 /// Une position plus ancienne ne dit plus où l'étape a été faite.
 const NOTICE_FIX: Duration = Duration::from_secs(8);
+/// Le temps de passer les écrans de fin.
+const END_SCAN: Duration = Duration::from_secs(900);
 /// La notification d'un lieu déjà validé par la position arrive dans ce délai.
 const NOTICE_ECHO: Duration = Duration::from_secs(20);
 
@@ -81,6 +87,30 @@ pub struct Exits {
     pub keys: Vec<(Kind, String)>,
 }
 
+impl Exits {
+    /// Camp de ces extractions. Celles qui sont communes, ou dont l'autre camp a une du même nom, ne
+    /// disent rien ; si les deux camps restent, la lecture est douteuse.
+    pub fn side(&self, game: &GameMap) -> Option<Side> {
+        let own = |own: Kind, other: Kind| {
+            let mine = self.keys.iter().filter(|(kind, _)| *kind == own);
+            let mut names = mine.filter_map(|(kind, key)| {
+                let mut markers = game.markers.iter();
+                let marker = markers.find(|m| m.kind == *kind && m.key == *key)?;
+                Some(&marker.names)
+            });
+            let others = || game.markers.iter().filter(|m| m.kind == other);
+            names.any(|names| !others().any(|m| m.names.iter().any(|n| names.contains(n))))
+        };
+        let pmc = own(Kind::ExtractPmc, Kind::ExtractScav);
+        let scav = own(Kind::ExtractScav, Kind::ExtractPmc);
+        match (pmc, scav) {
+            (true, false) => Some(Side::Pmc),
+            (false, true) => Some(Side::Scav),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum Wiki {
     Loading,
@@ -122,6 +152,11 @@ pub enum Page {
     Items,
     /// Tout ce que les quêtes demandent.
     Needs,
+    Market,
+    /// Planque : constructions et leurs niveaux.
+    Hideout,
+    /// Cercle des cultistes.
+    Cultists,
     Profile,
     Settings,
 }
@@ -183,6 +218,27 @@ impl Undo {
     }
 }
 
+/// D'où vient le camp de la partie, du moins sûr au plus sûr.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Origin {
+    /// Écrans vus avant la partie, d'après les journaux.
+    Menus,
+    /// Extractions lues à l'écran.
+    Exits,
+    /// Personnage nommé par les serveurs du jeu.
+    Server,
+}
+
+/// Dernière partie finie, dont les écrans de fin peuvent encore être lus.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ended {
+    pub mode: GameMode,
+    /// `Raid::at`.
+    pub at: u64,
+    /// Regarder l'écran jusque-là.
+    pub until: Option<Instant>,
+}
+
 pub struct State {
     pub settings: Settings,
     pub data: Option<Arc<Dataset>>,
@@ -200,6 +256,8 @@ pub struct State {
     pub history_read: bool,
     /// Numéro de la dernière relecture demandée : une plus ancienne qui finit après est ignorée.
     pub history_run: u64,
+    /// Parties retrouvées dans les journaux, à reporter dans les profils.
+    pub past: Vec<Past>,
     /// Demande de les relire en entier, pour un nouvel import.
     pub reread: bool,
     /// Dernier échec d'envoi vers TarkovTracker, ou d'enregistrement.
@@ -222,6 +280,9 @@ pub struct State {
     pub report: Option<Report>,
     /// Lecture de la page des marchands.
     pub session: Option<Session>,
+    /// Prix de l'objet inspecté dans le jeu.
+    pub prices: Prices,
+    pub market: Market,
     pub exit_scan: ExitScan,
     pub exits: Option<Exits>,
     /// Montrer quand même toutes les extractions.
@@ -232,6 +293,11 @@ pub struct State {
     pub trail: Vec<Fix>,
     /// Le compte à rebours du joueur a été vu : sans lui, la partie est peut-être jouée en Scav.
     pub countdown: bool,
+    /// PMC ou Scav, si on le sait.
+    side: Option<(Origin, Side)>,
+    pub ended: Option<Ended>,
+    /// Départ de la partie qui vient de finir, si elle continue ailleurs.
+    left: Option<Start>,
     /// Lieux reconnus pendant la partie : jamais une seconde fois, même après une annulation.
     pub visited: BTreeSet<String>,
     /// Ceux qui viennent d'être validés, à annoncer.
@@ -247,11 +313,17 @@ pub struct State {
     pub wiki: HashMap<String, Wiki>,
     /// Catalogue des objets, propre aux données chargées.
     pub catalog: Option<Load<Catalog>>,
+    /// Pages du wiki, par chapitre de l'histoire.
+    pub story: HashMap<&'static str, Load<StoryPage>>,
+    /// Recettes du cercle des cultistes.
+    pub rituals: Option<Load<Vec<Ritual>>>,
+    /// La planque a été lue dans le jeu depuis le lancement, dans ce mode.
+    pub hideout_read: Option<GameMode>,
     /// Pages du wiki, par objet.
     pub articles: HashMap<String, Load<Article>>,
     /// Extractions et transits d'après le wiki, par carte.
     pub exit_pages: HashMap<String, Load<Vec<ExitPage>>>,
-    /// Objet que la page « Objets » doit ouvrir.
+    /// Objet que la page « Encyclopédie » doit ouvrir.
     pub item: Option<String>,
     pub pin: Option<Arc<Pin>>,
     /// La carte (nom normalisé) doit se cadrer sur l'objet épinglé.
@@ -369,6 +441,27 @@ impl State {
         self.visible = true;
     }
 
+    /// Reporte des niveaux lus dans la planque. Dit s'il y a du neuf à afficher.
+    pub fn read_stations(&mut self, read: &[(String, u32)], data: &Dataset) -> bool {
+        let mode = self.settings.mode;
+        let known = &self.profiles.get(mode).hideout;
+        let first = self.hideout_read != Some(mode);
+        self.hideout_read = Some(mode);
+        // `edit` note un profil à enregistrer : seulement s'il change.
+        if read.iter().all(|(id, level)| known.get(id) == Some(level)) {
+            return first;
+        }
+        let profile = self.profiles.edit(mode);
+        for (id, level) in read {
+            profile.set_station(id, *level, &data.game.stations);
+        }
+        // Relevé directement : l'emporte sur ce qu'un autre niveau laissait supposer.
+        for (id, level) in read {
+            profile.hideout.insert(id.clone(), *level);
+        }
+        true
+    }
+
     pub fn open_page(&mut self, page: Page) {
         self.page = page;
         self.raise = true;
@@ -393,7 +486,13 @@ impl State {
             start.maps.push(map.clone());
         } else {
             self.start = None;
+            self.left = None;
+            self.side = None;
             self.notices.clear();
+        }
+        // Ses écrans de fin ne sont plus là.
+        if let Some(ended) = &mut self.ended {
+            ended.until = None;
         }
         self.echoes.clear();
         self.clear_trail();
@@ -451,6 +550,78 @@ impl State {
         steps.into_iter().cloned().collect()
     }
 
+    pub fn side(&self) -> Option<Side> {
+        self.side.map(|(_, side)| side)
+    }
+
+    /// Une source moins sûre que la précédente ne change rien.
+    pub fn set_side(&mut self, side: Option<(Origin, Side)>) {
+        if let Some(new) = side
+            && self.side.is_none_or(|old| new.0 >= old.0)
+        {
+            self.side = side;
+        }
+    }
+
+    /// Dernière partie finie, telle qu'elle est notée.
+    pub fn ended_raid(&self) -> Option<&Arc<Raid>> {
+        let ended = self.ended?;
+        self.profiles.get(ended.mode).raid(ended.at)
+    }
+
+    pub fn edit_ended(&mut self) -> Option<&mut Raid> {
+        let ended = self.ended?;
+        self.profiles.edit(ended.mode).edit_raid(ended.at)
+    }
+
+    /// Camp de la partie finie, corrigé à la main.
+    pub fn correct_side(&mut self, side: Side) {
+        if let Some(raid) = self.edit_ended() {
+            raid.side = Some(side);
+        }
+        if let Some(report) = &mut self.report {
+            report.side = Some(side);
+        }
+    }
+
+    /// Transit : le jeu a écrit une fin de partie, puis annonce la carte suivante.
+    pub fn resume_raid(&mut self) {
+        let Some(start) = self.left.take() else {
+            return;
+        };
+        self.profiles
+            .edit(start.mode)
+            .raids
+            .retain(|r| r.at != start.date);
+        self.ended = None;
+        self.report = None;
+        self.start = Some(start);
+        self.raid = Some(Instant::now());
+    }
+
+    /// Partie commencée à cette heure d'après les journaux, peut-être avant l'ouverture de l'outil.
+    pub fn start_raid_at(&mut self, date: u64) {
+        let new = self.start.is_none();
+        self.start_raid();
+        let late = Duration::from_millis(now().saturating_sub(date));
+        if let Some(start) = self.start.as_mut().filter(|_| new && date > 0) {
+            start.date = date;
+            start.at = start.at.checked_sub(late).unwrap_or(start.at);
+        }
+    }
+
+    /// Fin de partie écrite à cette heure. Déjà ancienne, elle est relue au lancement : c'est
+    /// `past_raids` qui la note, et il n'y a plus rien à demander.
+    pub fn leave_raid_at(&mut self, date: u64) {
+        const LATE: u64 = 120_000;
+        if date > 0 && now().saturating_sub(date) > LATE {
+            self.start = None;
+            self.end_raid();
+        } else {
+            self.leave_raid();
+        }
+    }
+
     pub fn start_raid(&mut self) {
         self.raid = Some(Instant::now());
         // Ce qui n'a pas été confirmé reste en attente.
@@ -466,22 +637,38 @@ impl State {
             return;
         };
         let mode = self.settings.mode;
-        let Some(data) = &self.data else { return };
-        if !self.settings.raid_report || start.mode != mode || self.importing[rank(mode)] {
+        if self.importing[rank(start.mode)] {
             return;
         }
+        self.left = Some(start.clone());
         start.maps.extend(self.raid_map.clone());
         start.maps.dedup();
+        let at = start.date;
+        let side = self.side();
+        self.profiles.edit(start.mode).add_raid(Raid {
+            at,
+            maps: start.maps.clone(),
+            side,
+            seconds: start.at.elapsed().as_secs(),
+            ..Raid::default()
+        });
+        let until = self.settings.read_end.then(|| Instant::now() + END_SCAN);
+        self.ended = Some(Ended {
+            mode: start.mode,
+            at,
+            until,
+        });
+        if !self.settings.raid_report || start.mode != mode {
+            return;
+        }
         let report = Report {
-            minutes: start.at.elapsed().as_secs() / 60,
+            side,
             start,
             flipped: BTreeSet::new(),
         };
-        if !report.is_empty(data, self.profile(), self.settings.pending(mode)) {
-            self.report = Some(report);
-            // Sans passer devant le jeu.
-            self.page = Page::Quests;
-        }
+        self.report = Some(report);
+        // Sans passer devant le jeu.
+        self.page = Page::Quests;
     }
 
     /// Fin annoncée par le jeu. Il l'écrit aussi dans les menus, d'où la vérification.
@@ -549,6 +736,7 @@ impl Shared {
             history: Default::default(),
             history_read: false,
             history_run: 0,
+            past: Vec::new(),
             reread: false,
             notice: None,
             undo: None,
@@ -558,6 +746,8 @@ impl Shared {
             game_mode: None,
             raid: None,
             session: None,
+            prices: Prices::default(),
+            market: Market::default(),
             exit_scan: ExitScan::Off,
             exits: None,
             all_exits: false,
@@ -566,6 +756,9 @@ impl Shared {
             start: None,
             report: None,
             countdown: false,
+            side: None,
+            ended: None,
+            left: None,
             visited: BTreeSet::new(),
             visits: Vec::new(),
             echoes: Vec::new(),
@@ -574,6 +767,9 @@ impl Shared {
             fixes: 0,
             wiki: HashMap::new(),
             catalog: None,
+            story: HashMap::new(),
+            rituals: None,
+            hideout_read: None,
             articles: HashMap::new(),
             exit_pages: HashMap::new(),
             item: None,
@@ -733,6 +929,8 @@ impl Shared {
             let other_mode = state.game_mode.is_some_and(|m| m != mode);
             if !state.settings.auto_visit
                 || state.raid.is_none()
+                // Un Scav n'avance pas les quêtes.
+                || state.side() == Some(Side::Scav)
                 || other_mode
                 || state.importing[rank(mode)]
             {
@@ -758,7 +956,7 @@ impl Shared {
                     let quest = quests.next().map(|q| (q.id.clone(), Instant::now()));
                     state.echoes.extend(quest);
                 }
-                let sure = state.countdown;
+                let sure = state.countdown || state.side() == Some(Side::Pmc);
                 if state.settle(mode, objective, sure) {
                     done.push(id);
                 }
@@ -898,6 +1096,31 @@ impl Shared {
         if !pending.quests.is_empty() {
             let quests = pending.quests.into_iter().collect();
             self.set_quests(quests, Some(QuestState::Done), Vec::new());
+        }
+    }
+
+    /// Réponse à « Sortie réussie ? », avec ou sans rapport.
+    pub fn raid_over(&self, survived: bool) {
+        let report = {
+            let mut state = self.lock();
+            // Sans autre source, la réponse du joueur dit l'issue.
+            if let Some(raid) = state.edit_ended()
+                && raid.side != Some(Side::Scav)
+                && raid.end.is_none()
+            {
+                raid.end = Some(if survived { End::Survived } else { End::Killed });
+            }
+            let report = state.report.as_ref();
+            report.is_some_and(|r| r.side != Some(Side::Scav))
+        };
+        if report {
+            self.close_report(survived);
+        } else if survived {
+            self.finish_raid();
+        } else {
+            let mut state = self.lock();
+            let mode = state.settings.mode;
+            *state.settings.pending_mut(mode) = Pending::default();
         }
     }
 
@@ -1042,7 +1265,7 @@ impl Shared {
         });
     }
 
-    fn load_images(
+    pub fn load_images(
         &self,
         key: String,
         repaint: impl FnOnce() + Send + 'static,
@@ -1186,6 +1409,67 @@ mod tests {
         shared.lock().raid = Some(Instant::now());
         shared.visit(&pos);
         assert!(!complete("a1") && waiting().contains("a1"));
+        // Session relue au lancement : une partie finie depuis longtemps n'est pas notée ici.
+        let mut state = shared.lock();
+        let (count, hour) = (state.profile().raids.len(), 3_600_000);
+        state.new_raid();
+        state.start_raid_at(now() - hour);
+        state.leave_raid_at(now() - hour / 2);
+        assert_eq!(state.profile().raids.len(), count);
+        assert!(state.report.is_none() && state.raid.is_none());
+        // Toujours en cours : elle garde l'heure du journal.
+        state.start_raid_at(now() - hour);
+        state.leave_raid_at(now());
+        let raid = state.ended_raid().unwrap();
+        assert!(raid.at + hour <= now() && raid.seconds.abs_diff(3600) < 5);
+        // Transit : la même partie continue, une seule est notée.
+        let count = state.profile().raids.len();
+        state.resume_raid();
+        state.raid_map = Some("bois".into());
+        state.new_raid();
+        state.raid_map = Some("usine".into());
+        state.start_raid();
+        state.leave_raid();
+        assert_eq!(state.profile().raids.len(), count);
+        assert_eq!(state.ended_raid().unwrap().maps, ["bois", "usine"]);
+        state.report = None;
+        state.raid_map = Some("bois".into());
+        drop(state);
+        // En Scav, rien n'avance, et le rapport ne demande rien.
+        let mut state = shared.lock();
+        state.settings.pending_mut(MODE).objectives.clear();
+        state.visits.clear();
+        state.new_raid();
+        state.set_side(Some((Origin::Exits, Side::Scav)));
+        state.set_side(Some((Origin::Menus, Side::Pmc)));
+        assert_eq!(
+            state.side(),
+            Some(Side::Scav),
+            "la source la plus sûre l'emporte"
+        );
+        state.countdown = true;
+        state.raid = Some(Instant::now());
+        state.start_raid();
+        drop(state);
+        shared.visit(&pos);
+        assert!(!complete("a1") && waiting().is_empty());
+        let before = shared.lock().profile().raids.len();
+        let mut state = shared.lock();
+        state.leave_raid();
+        assert_eq!(state.profile().raids.len(), before + 1);
+        assert_eq!(state.ended_raid().unwrap().side, Some(Side::Scav));
+        let report = state.report.clone().unwrap();
+        let data = state.data.clone().unwrap();
+        assert!(report.is_empty(&data, state.profile(), state.settings.pending(MODE)));
+        // Corrigé à la main : les questions reviennent, et la réponse donne l'issue.
+        state.correct_side(Side::Pmc);
+        let report = state.report.clone().unwrap();
+        assert!(!report.is_empty(&data, state.profile(), state.settings.pending(MODE)));
+        drop(state);
+        shared.raid_over(false);
+        let state = shared.lock();
+        assert_eq!(state.ended_raid().unwrap().end, Some(End::Killed));
+        assert!(state.report.is_none());
     }
 
     #[test]
@@ -1234,6 +1518,25 @@ mod tests {
         assert!(state.settings.pending(MODE).is_empty());
         assert_eq!(state.profile().state("q"), Some(QuestState::Done));
         assert!(state.profile().objectives["o"].complete);
+    }
+
+    #[test]
+    fn a_lost_raid_forgets_what_was_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, _commands) = shared(dir.path());
+        let pending = |shared: &Shared| shared.lock().settings.pending(MODE).clone();
+        let wait = |shared: &Shared| {
+            let mut state = shared.lock();
+            state.settings.pending_mut(MODE).quests.insert("q".into());
+        };
+        wait(&shared);
+        shared.raid_over(false);
+        assert!(pending(&shared).is_empty());
+        assert_eq!(shared.lock().profile().state("q"), None);
+        wait(&shared);
+        shared.raid_over(true);
+        assert!(pending(&shared).is_empty());
+        assert_eq!(shared.lock().profile().state("q"), Some(QuestState::Done));
     }
 
     #[test]

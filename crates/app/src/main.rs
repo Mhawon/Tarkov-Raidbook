@@ -1,29 +1,42 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod chain;
+mod compare;
+mod cultists;
 mod dashboard;
 mod dossier;
+mod endings;
 mod engine;
 mod exit_marks;
 mod exits;
+mod foes;
+mod goals;
+mod hideout;
+mod hideout_scan;
 mod hotkey;
 mod items;
 mod journal;
+mod market;
 mod needs;
 mod notices;
 mod overlay;
 mod platform;
 mod position;
+mod price_window;
+mod prices;
 mod profile_panel;
 mod quest_card;
+mod raids;
 mod reading;
 mod report;
+mod scenery;
 mod settings;
 mod settings_page;
 mod setup;
 mod setup_check;
 mod state;
 mod store;
+mod story;
 mod text;
 mod theme;
 mod tiles;
@@ -45,7 +58,7 @@ use tmo_core::GameMode;
 /// Prend le verrou. Juste après une mise à jour, laisse à l'ancienne version le temps de finir.
 fn alone(lock: &std::fs::File) -> bool {
     let updated = std::env::args().any(|a| a == update::UPDATED);
-    for _ in 0..if updated { 100 } else { 1 } {
+    for _ in 0..if updated { 300 } else { 1 } {
         if !matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
             return true;
         }
@@ -71,7 +84,8 @@ fn main() -> eframe::Result {
         viewport: window::viewport(&settings),
         ..Default::default()
     };
-    eframe::run_native(
+    let folder = dir.clone();
+    let result = eframe::run_native(
         "Tarkov Raidbook",
         options,
         Box::new(move |cc| {
@@ -109,6 +123,20 @@ fn main() -> eframe::Result {
                 });
             });
             let ctx = cc.egui_ctx.clone();
+            let endings = shared.clone();
+            std::thread::spawn(move || {
+                endings::run(&endings, || {
+                    overlay::wake(&ctx);
+                });
+            });
+            let ctx = cc.egui_ctx.clone();
+            let (hideout, cache) = (shared.clone(), dir.join("cache"));
+            std::thread::spawn(move || {
+                hideout_scan::run(&hideout, cache, || {
+                    overlay::wake(&ctx);
+                });
+            });
+            let ctx = cc.egui_ctx.clone();
             let notices = shared.clone();
             std::thread::spawn(move || {
                 notices::run(&notices, || {
@@ -124,6 +152,14 @@ fn main() -> eframe::Result {
                 });
             });
             let ctx = cc.egui_ctx.clone();
+            let (prices, cache) = (shared.clone(), dir.join("cache"));
+            std::thread::spawn(move || {
+                prices::run(&prices, &cache, || {
+                    overlay::wake(&ctx);
+                    price_window::wake(&ctx);
+                });
+            });
+            let ctx = cc.egui_ctx.clone();
             let update = shared.clone();
             std::thread::spawn(move || {
                 update::run(&update, || {
@@ -132,5 +168,10 @@ fn main() -> eframe::Result {
             });
             Ok(Box::new(window::App::new(&cc.egui_ctx, shared, dir)))
         }),
-    )
+    );
+    // Sans console, l'échec serait muet.
+    if let Err(error) = &result {
+        let _ = std::fs::write(folder.join("error.txt"), format!("{error}\n"));
+    }
+    result
 }

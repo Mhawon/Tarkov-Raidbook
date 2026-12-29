@@ -3,6 +3,7 @@
 use crate::api::{Error, Fetched, Fetcher, GameMode, Lang};
 use crate::cache::Store;
 use crate::game::{GameData, Kind, Texts, Trader};
+use crate::hideout::Station;
 use crate::maps::{self, MapConfig, Point};
 
 const CONFIG_URL: &str =
@@ -30,7 +31,7 @@ pub(crate) struct Resource {
     pub body: Vec<u8>,
     /// À écrire en cache une fois les données validées.
     fresh: Option<Option<String>>,
-    stale: bool,
+    pub stale: bool,
 }
 
 pub(crate) fn fetch(
@@ -99,7 +100,23 @@ pub fn load(
         .collect();
     let traders_name = format!("{}/traders", mode.as_str());
     let traders_url = format!("https://json.tarkov.dev/{traders_name}");
-    let (config, traders, resources) = std::thread::scope(|scope| {
+    // La planque : facultative, avec ses noms.
+    let mut hideout_names = vec!["hideout".to_owned()];
+    hideout_names.extend(langs.iter().map(|l| format!("hideout_{}", l.as_str())));
+    let hideout_paths: Vec<_> = hideout_names
+        .iter()
+        .map(|name| format!("{}/{name}", mode.as_str()))
+        .collect();
+    let (config, traders, hideout, resources) = std::thread::scope(|scope| {
+        let hideout: Vec<_> = hideout_paths
+            .iter()
+            .map(|path| {
+                scope.spawn(move || {
+                    let url = format!("https://json.tarkov.dev/{path}");
+                    fetch(fetcher, store, path, &url)
+                })
+            })
+            .collect();
         let config = scope.spawn(|| fetch(fetcher, store, "maps-config", CONFIG_URL));
         let traders = scope.spawn(|| fetch(fetcher, store, &traders_name, &traders_url));
         let tasks: Vec<_> = paths
@@ -112,7 +129,8 @@ pub fn load(
             })
             .collect();
         let resources: Result<Vec<_>, _> = tasks.into_iter().map(join).collect();
-        (join(config), join(traders), resources)
+        let hideout: Result<Vec<_>, _> = hideout.into_iter().map(join).collect();
+        (join(config), join(traders), hideout, resources)
     });
     let mut resources = resources?;
     let mut stale = resources.iter().any(|r| r.stale);
@@ -139,6 +157,18 @@ pub fn load(
         game.traders = Trader::parse(&resource.body);
         if !game.traders.is_empty() {
             resources.push(resource);
+        }
+    }
+
+    if let Ok(hideout) = hideout {
+        let names = hideout[1..]
+            .iter()
+            .chain(&resources[2..2 + langs.len() * 3]);
+        if let Ok(texts) = Texts::new(names.map(|r| r.body.as_slice()).collect()) {
+            game.stations = Station::parse(&hideout[0].body, &texts);
+        }
+        if !game.stations.is_empty() {
+            resources.extend(hideout);
         }
     }
 

@@ -11,9 +11,10 @@ use tmo_core::{Dataset, Lang, Profile, Quest, QuestView, Rect, Rules, Status, no
 
 use crate::dossier::{Viewer, marks, portrait};
 use crate::engine::Command;
+use crate::goals::Goal;
 use crate::overlay::wake;
 use crate::quest_card::{
-    Card, GREY, eye_button, focus_mark, paint_trader, quest_state, reason_text, search_field,
+    Card, GREY, focus_mark, paint_trader, quest_state, reason_text, search_field,
 };
 use crate::report;
 use crate::settings::Settings;
@@ -21,7 +22,7 @@ use crate::state::{Page, Shared, TrackerStatus};
 use crate::text::{tr, trader_name};
 use crate::theme::{self, BONE, BRIGHT};
 use crate::tiles::Tiles;
-use crate::tree::{Graph, tree_button};
+use crate::tree::Graph;
 use crate::widgets::{cross, paint_padlock, roman};
 
 pub const TITLE: &str = "Tarkov Raidbook";
@@ -104,9 +105,17 @@ pub struct Dashboard {
     pub tiles: Tiles,
     /// `None` jusqu'au premier affichage : dépend de ce que contient le profil.
     list: Option<List>,
+    /// Type de quêtes choisi ; aucun : toutes.
+    goal: Option<Goal>,
     trader: Option<String>,
     search: String,
     pub(crate) selected: Option<String>,
+    /// Chapitres de l'histoire à la place des quêtes, et celui qui est choisi.
+    pub(crate) story: bool,
+    pub(crate) chapter: Option<String>,
+    pub(crate) sheet: crate::story::Sheet,
+    /// Page du jeu vue en dernier par la lecture de l'histoire.
+    pub(crate) reading: Option<crate::traders::Page>,
     /// Carte choisie dans le dossier d'une quête.
     pub(crate) map: Option<(String, String)>,
     pub(crate) viewer: Option<Viewer>,
@@ -114,7 +123,11 @@ pub struct Dashboard {
     pub(crate) graph: Option<Graph>,
     pub(crate) items: crate::items::Browser,
     pub(crate) needs: crate::needs::Needs,
+    pub(crate) market: crate::market::Page,
+    pub(crate) hideout: crate::hideout::Page,
+    pub(crate) circle: crate::cultists::Page,
     pub(crate) history: crate::top_bar::History,
+    pub(crate) scenery: crate::scenery::Scenery,
     /// Le dossier a dessiné une carte : ses tuiles sont déjà demandées.
     pub(crate) drawn: bool,
 }
@@ -137,15 +150,24 @@ impl Dashboard {
             cache,
             tiles,
             list: None,
+            goal: None,
             trader: None,
             search: String::new(),
             selected: None,
+            story: false,
+            chapter: None,
+            sheet: Default::default(),
+            reading: None,
             map: None,
             viewer: None,
             graph: None,
             items: Default::default(),
             needs: Default::default(),
+            market: Default::default(),
+            hideout: Default::default(),
+            circle: Default::default(),
             history: Default::default(),
+            scenery: Default::default(),
             drawn: false,
         }
     }
@@ -155,6 +177,11 @@ impl Dashboard {
         let (lang, page) = {
             let state = self.shared.lock();
             (state.settings.lang, state.page)
+        };
+        let alerts = self.market_alerts(ui.ctx());
+        let market = match alerts {
+            0 => tr(lang, "MARCHÉ", "MARKET").to_owned(),
+            n => format!("{} ({n})", tr(lang, "MARCHÉ", "MARKET")),
         };
         let frame = Frame::new()
             .fill(theme::BLACK)
@@ -166,7 +193,10 @@ impl Dashboard {
                 for (value, text) in [
                     (Page::Quests, tr(lang, "QUÊTES", "QUESTS")),
                     (Page::Needs, tr(lang, "BESOINS", "NEEDS")),
-                    (Page::Items, tr(lang, "OBJETS", "ITEMS")),
+                    (Page::Items, tr(lang, "ENCYCLOPÉDIE", "ENCYCLOPEDIA")),
+                    (Page::Market, &market),
+                    (Page::Hideout, tr(lang, "PLANQUE", "HIDEOUT")),
+                    (Page::Cultists, tr(lang, "CULTISTES", "CULTISTS")),
                     (Page::Profile, tr(lang, "PERSONNAGE", "CHARACTER")),
                 ] {
                     if tab(ui, text, page == value).clicked() {
@@ -297,27 +327,43 @@ impl Dashboard {
         if let Some(quest) = self.shared.lock().tree.take() {
             self.graph = Some(Graph::new(quest));
         }
+        let shown = self.graph.as_ref().map(|g| &g.quest);
+        let shown = shown.or(self.selected.as_ref());
+        let shown = data.game.quests.iter().find(|q| Some(&q.id) == shown);
+        if !self.story || self.graph.is_some() {
+            self.scene(Page::Quests, shown.and_then(|q| q.image.as_ref()));
+        }
         if self.graph.is_some() {
             self.chain(ui, &view);
             self.tree(ui, &view);
             return;
         }
         let column = Frame::new()
-            .fill(theme::BLACK)
+            .fill(theme::veil())
             .inner_margin(Margin::symmetric(14, 10));
         egui::Panel::top("traders")
             .frame(column)
             .resizable(false)
             .show(ui, |ui| self.traders(ui, &view, &all));
         let column = Frame::new()
-            .fill(theme::PANEL)
+            .fill(theme::veil())
             .inner_margin(Margin::same(14));
         egui::Panel::left("quests")
             .frame(column)
             .default_size(370.0)
             .size_range(LIST_WIDTH)
-            .show(ui, |ui| self.list(ui, &view, &all));
-        self.dossier(ui, &view);
+            .show(ui, |ui| {
+                if self.story {
+                    self.story_list(ui, &view);
+                } else {
+                    self.list(ui, &view, &all);
+                }
+            });
+        if self.story {
+            self.story_sheet(ui, &view);
+        } else {
+            self.dossier(ui, &view);
+        }
     }
 
     /// Marchands en bandeau, comme dans le jeu : portrait, niveau, réputation, quêtes prises.
@@ -328,7 +374,7 @@ impl Dashboard {
         traders.dedup();
         // Même ordre que dans le jeu quand les données le donnent.
         traders.sort_by_key(|id| data_rank(view.data, id));
-        let count = traders.len() as f32 + 1.0;
+        let count = traders.len() as f32 + 2.0;
         let side = ((ui.available_width() + GAP) / count - GAP).floor();
         let side = side.clamp(68.0, 100.0);
         let area = egui::ScrollArea::horizontal().auto_shrink([false, true]);
@@ -337,6 +383,9 @@ impl Dashboard {
                 ui.spacing_mut().item_spacing.x = GAP;
                 for id in std::iter::once(None).chain(traders.into_iter().map(Some)) {
                     self.trader(ui, view, all, id, side);
+                    if id.is_none() {
+                        self.story_tab(ui, view, side, NAME);
+                    }
                 }
             });
         });
@@ -351,14 +400,13 @@ impl Dashboard {
         id: Option<&str>,
         side: f32,
     ) {
-        const NAME: f32 = 20.0;
         let lang = view.settings.lang;
         let size = Vec2::new(side, side + NAME);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         if !ui.is_rect_visible(rect) {
             return;
         }
-        let chosen = self.trader.as_deref() == id;
+        let chosen = !self.story && self.trader.as_deref() == id;
         let bright = chosen || response.hovered();
         let count = |list: List| {
             let mine = all
@@ -447,37 +495,8 @@ impl Dashboard {
             .on_hover_text(format!("{name}\n{quests}"));
         if response.clicked() {
             self.trader = id.map(str::to_owned);
+            self.story = false;
         }
-    }
-
-    /// Marchand choisi : nom, et de quoi masquer ses quêtes sur la carte.
-    fn trader_head(&self, ui: &mut egui::Ui, view: &View) {
-        let lang = view.settings.lang;
-        let Some(id) = self.trader.as_deref() else {
-            ui.label(theme::title(tr(lang, "Quêtes", "Quests"), 22.0));
-            return;
-        };
-        ui.horizontal(|ui| {
-            ui.label(theme::title(trader_name(lang, id), 22.0));
-            let hidden = view.settings.trader_hidden(id);
-            let hint = if hidden {
-                tr(
-                    lang,
-                    "Afficher ses quêtes sur la carte",
-                    "Show these quests on the map",
-                )
-            } else {
-                tr(
-                    lang,
-                    "Masquer ses quêtes de la carte",
-                    "Hide these quests from the map",
-                )
-            };
-            if eye_button(ui, hidden).on_hover_text(hint).clicked() {
-                self.shared.lock().settings.toggle_trader(id);
-                wake(ui.ctx());
-            }
-        });
     }
 
     fn list(&mut self, ui: &mut egui::Ui, view: &View, all: &[(&Quest, Status)]) {
@@ -490,7 +509,8 @@ impl Dashboard {
             .filter(|(q, _)| trader.is_none_or(|t| q.trader == t))
             .collect();
         let mut list = self.list.unwrap_or(List::All);
-        self.trader_head(ui, view);
+        let title = trader.map_or(tr(lang, "Quêtes", "Quests"), |id| trader_name(lang, id));
+        ui.label(theme::title(title, 22.0));
         ui.add_space(4.0);
         let kinds = [
             List::Taken,
@@ -501,8 +521,37 @@ impl Dashboard {
         ];
         let count = |kind: List| mine.iter().filter(|(_, s)| kind.holds(*s)).count();
         let kinds = kinds.map(|kind| (kind, count(kind)));
-        if let Some(kind) = categories(ui, &kinds, list, lang) {
-            list = kind;
+        let cells: Vec<_> = kinds
+            .iter()
+            .map(|(kind, count)| Category {
+                count: *count,
+                name: kind.name(lang),
+                hint: kind.name(lang),
+                color: kind.color(),
+                on: *kind == list,
+                paint: Box::new(|painter, middle, color| kind.paint(painter, middle, color)),
+            })
+            .collect();
+        if let Some(i) = categories(ui, "status", &cells) {
+            list = kinds[i].0;
+        }
+        ui.add_space(4.0);
+        // Le type se combine avec l'état ; un second clic le retire.
+        let count = |goal: Goal| {
+            let held = |(q, s): &&&(&Quest, Status)| list.holds(*s) && goal.holds(q);
+            mine.iter().filter(held).count()
+        };
+        let cells = Goal::ALL.map(|goal| Category {
+            count: count(goal),
+            name: goal.name(lang),
+            hint: goal.hint(lang),
+            color: BONE,
+            on: self.goal == Some(goal),
+            paint: Box::new(move |painter, middle, color| goal.paint(painter, middle, color)),
+        });
+        if let Some(i) = categories(ui, "goal", &cells) {
+            let goal = Some(Goal::ALL[i]);
+            self.goal = goal.filter(|_| self.goal != goal);
         }
         ui.add_space(4.0);
         self.list = Some(list);
@@ -526,7 +575,9 @@ impl Dashboard {
                             .iter()
                             .any(|o| o.text.to_lowercase().contains(&words))
                 };
-                list.holds(*status) && (words.is_empty() || named())
+                list.holds(*status)
+                    && self.goal.is_none_or(|goal| goal.holds(quest))
+                    && (words.is_empty() || named())
             })
             .collect();
         let rank = |status| match status {
@@ -543,6 +594,8 @@ impl Dashboard {
         if found.is_empty() {
             let text = if !words.is_empty() {
                 tr(lang, "Aucun résultat.", "No result.")
+            } else if self.goal.is_some() {
+                tr(lang, "Aucune quête de ce type.", "No quest of this type.")
             } else if list == List::Taken {
                 tr(
                     lang,
@@ -585,7 +638,8 @@ impl Dashboard {
             _ => GREY,
         };
         let text = icon.right_top() + Vec2::new(10.0, -2.0);
-        let width = rect.right() - if open { 62.0 } else { 38.0 } - text.x;
+        let focused = open && view.settings.focus.as_ref() == Some(id);
+        let width = rect.right() - if focused { 38.0 } else { 12.0 } - text.x;
         line(ui.painter(), text, &quest.quest.name, 15.0, color, width);
         let under = icon.left_bottom() + Vec2::new(icon.width() + 10.0, -14.0);
         if quest.status == Status::Locked {
@@ -617,26 +671,18 @@ impl Dashboard {
             let at = under + Vec2::new(length + 10.0, 0.0);
             line(ui.painter(), at, &about, 12.5, color, width - length - 10.0);
         }
-        let button = egui::Rect::from_center_size(
-            rect.right_center() - Vec2::new(20.0, 6.0),
-            Vec2::splat(24.0),
-        );
-        if open {
-            let on = view.settings.focus.as_ref() == Some(id);
-            let at = button.translate(Vec2::new(-24.0, 0.0));
+        if focused {
+            let at = rect.right_center() - Vec2::new(20.0, 6.0);
+            let at = egui::Rect::from_center_size(at, Vec2::splat(24.0));
             let place = ui.scope_id().with(("focus", id));
-            if focus_mark(ui, at, place, on, lang).clicked() {
+            if focus_mark(ui, at, place, lang).clicked() {
                 self.shared.lock().settings.toggle_focus(id);
                 wake(ui.ctx());
             }
         }
-        let place = ui.scope_id().with(("tree", id));
-        let linked = view.rules.linked(quest.quest);
-        if linked && tree_button(ui, button, place, lang).clicked() {
-            self.selected = Some(id.clone());
-            self.graph = Some(Graph::new(id.clone()));
-            ui.ctx().request_repaint();
-        } else if response.clicked() {
+        let ctx = ui.ctx().clone();
+        self.card(&ctx, view).context(&response, quest);
+        if response.clicked() {
             self.selected = Some(id.clone());
         }
     }
@@ -688,6 +734,9 @@ pub fn signed(lang: Lang, amount: f64) -> String {
     }
 }
 
+/// Hauteur du nom sous le portrait d'un marchand.
+const NAME: f32 = 20.0;
+
 /// Largeur de la liste, à gauche.
 pub const LIST_WIDTH: std::ops::RangeInclusive<f32> = 220.0..=560.0;
 
@@ -731,20 +780,27 @@ fn tab(ui: &mut egui::Ui, text: &str, chosen: bool) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+type Drawing<'a> = dyn Fn(&egui::Painter, Pos2, Color32) + 'a;
+
+/// Case de `categories`.
+struct Category<'a> {
+    count: usize,
+    name: &'a str,
+    hint: &'a str,
+    color: Color32,
+    on: bool,
+    paint: Box<Drawing<'a>>,
+}
+
 /// Catégories de quêtes, en cases égales sur toute la largeur : icône et nombre, puis le nom si
 /// tous tiennent. Trop étroit, seul le nom de la choisie est écrit, sous les cases.
-fn categories(
-    ui: &mut egui::Ui,
-    kinds: &[(List, usize)],
-    chosen: List,
-    lang: Lang,
-) -> Option<List> {
+fn categories(ui: &mut egui::Ui, id: &str, cells: &[Category]) -> Option<usize> {
     let width = ui.available_width();
-    let side = (width + 1.0) / kinds.len() as f32;
-    let names: Vec<_> = kinds
+    let side = (width + 1.0) / cells.len() as f32;
+    let names: Vec<_> = cells
         .iter()
-        .map(|(kind, _)| {
-            let (text, font) = (kind.name(lang).to_owned(), FontId::proportional(11.0));
+        .map(|cell| {
+            let (text, font) = (cell.name.to_owned(), FontId::proportional(11.0));
             let painter = ui.painter();
             painter.layout_no_wrap(text, font, Color32::PLACEHOLDER)
         })
@@ -755,14 +811,14 @@ fn categories(
     let height = if named || stacked { 46.0 } else { 30.0 };
     let (area, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let mut clicked = None;
-    for (i, ((kind, count), name)) in kinds.iter().zip(names).enumerate() {
+    for (i, (cell, name)) in cells.iter().zip(names).enumerate() {
         // Bords communs, d'où le pixel de recouvrement.
         let left = (area.left() + side * i as f32).round();
         let right = (area.left() + side * (i + 1) as f32).round();
         let rect = egui::Rect::from_x_y_ranges(left..=right, area.y_range());
         let rect = rect.with_max_x(right.min(area.right()));
-        let response = ui.interact(rect, ui.scope_id().with(("kind", i)), Sense::click());
-        let on = *kind == chosen;
+        let response = ui.interact(rect, ui.scope_id().with((id, i)), Sense::click());
+        let on = cell.on;
         let (fill, ink) = match (on, response.hovered()) {
             (true, _) => (theme::CHOSEN, BRIGHT),
             (_, true) => (theme::RAISED, BRIGHT),
@@ -774,11 +830,12 @@ fn categories(
         if on {
             theme::fold(painter, rect, 7.0);
         }
-        let number = painter.layout_no_wrap(count.to_string(), FontId::proportional(13.5), ink);
-        let tint = if *count == 0 && !on {
+        let number =
+            painter.layout_no_wrap(cell.count.to_string(), FontId::proportional(13.5), ink);
+        let tint = if cell.count == 0 && !on {
             GREY
         } else {
-            kind.color()
+            cell.color
         };
         let y = rect.top() + 15.0;
         let middle = rect.center().x;
@@ -789,19 +846,19 @@ fn categories(
             let at = Pos2::new(start + 19.0, y - number.size().y / 2.0);
             (start + 7.0, at)
         };
-        kind.paint(painter, Pos2::new(icon, y), tint);
+        (cell.paint)(painter, Pos2::new(icon, y), tint);
         painter.galley(at, number, ink);
         if named {
             let at = Pos2::new(rect.center().x - name.size().x / 2.0, rect.top() + 27.0);
             painter.galley(at, name, ink);
         }
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if response.on_hover_text(kind.name(lang)).clicked() {
-            clicked = Some(*kind);
+        if response.on_hover_text(cell.hint).clicked() {
+            clicked = Some(i);
         }
     }
-    if !named {
-        ui.label(RichText::new(chosen.name(lang)).size(12.5).color(BONE));
+    if let Some(chosen) = cells.iter().find(|cell| cell.on && !named) {
+        ui.label(RichText::new(chosen.name).size(12.5).color(BONE));
     }
     clicked
 }

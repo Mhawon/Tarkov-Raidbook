@@ -12,17 +12,39 @@ L'outil ne touche pas au jeu : ni lecture mémoire, ni injection. Il lit l'écra
 
 - **Carte** : toutes les cartes de tarkov.dev, par étage, en plan ou en satellite. Extractions, transits, boss, portes à clé, caches et objectifs de quête, à filtrer. Elle s'ouvre sur le bon lieu quand une partie se charge.
 - **Quêtes** : par marchand, avec objectifs, images de repérage, objets à emmener, récompenses et arbre des prérequis.
+- **Histoire** : les chapitres et leurs étapes, relevés à l'écran en ouvrant chaque chapitre dans le jeu, avec le guide du wiki.
 - **Suivi automatique** : les quêtes prises, rendues ou échouées sont reprises des journaux du jeu.
 - **Extractions de la partie** : la liste affichée par le jeu est lue à l'écran, et seules celles-là restent sur la carte.
+- **Résumé de partie** : PMC ou Scav est reconnu, et les écrans de fin du jeu sont lus : issue, éliminations, expérience, statistiques. Chaque partie rejoint un historique, avec le taux de survie.
 - **Position** : la touche de capture d'écran du jeu suffit à se situer, avec la direction et le trajet.
-- **Objets** : pour une clé, sa porte, ce qu'il y a derrière, où la trouver, son prix et les quêtes liées.
+- **Clic droit** : sur une quête, un repère de la carte, un objet ou une partie, un menu donne les actions rares (ne montrer qu'une quête, la masquer, son arbre, sa page du wiki…).
+- **Encyclopédie** : les objets rangés par catégorie, et une fiche par boss avec la santé et la protection de chaque partie du corps, les meilleures balles, l'équipement et les apparitions. Pour une clé, sa porte, ce qu'il y a derrière, où la trouver, son prix et les quêtes liées.
+- **Munitions, protections et grenades comparées** : par calibre ou par type, avec la chance de percer chaque classe de protection, et ce qui s'achète au niveau actuel des marchands.
+- **Prix en jeu** (en option) : inspecter un objet affiche par-dessus le jeu ce qu'il vaut chez les marchands et au marché.
+- **Marché** : hausses et baisses sur 48 heures, bonnes affaires, objets suivis avec courbe et alerte de prix, coût des quêtes.
+- **Planque** : le niveau de chaque construction, lu dans le jeu en ouvrant la planque, et ce qu'il faut réunir pour le suivant.
+- **Cultistes** : les recettes spéciales du cercle de la planque, avec ce que valent les objets donnés et reçus, et les sacrifices de 14 heures les moins chers aux prix du moment.
 - **Besoins** : tout ce qu'il faut réunir pour les quêtes en cours et à venir.
 
-| Quêtes | Objets |
+| Quêtes | Encyclopédie |
 |---|---|
-| ![Dossier d'une quête](docs/images/quests.webp) | ![Fiche de la clé RB-VO](docs/images/items.webp) |
+| ![Dossier d'une quête](docs/images/quests.webp) | ![Fiche d'une carte d'accès](docs/images/items.webp) |
 | **Besoins** | **Premier lancement** |
 | ![Objets à réunir](docs/images/needs.webp) | ![Vérification du profil](docs/images/setup.webp) |
+
+![Chapitre de l'histoire](docs/images/story.webp)
+
+![Tableau des munitions](docs/images/ammo.webp)
+
+![Fiche d'un boss](docs/images/boss.webp)
+
+![Page Marché](docs/images/market.webp)
+
+![Page Planque](docs/images/hideout.webp)
+
+![Page Cultistes](docs/images/cultists.webp)
+
+![Prix d'un objet inspecté](docs/images/price.webp)
 
 ## Installation
 
@@ -38,6 +60,7 @@ Au premier lancement, choisir **PvP ou PvE**, puis ouvrir les listes de quêtes 
 |---|---|
 | Afficher ou masquer la carte | `F3` (modifiable) |
 | Verrouiller ou déverrouiller la fenêtre | `F4` (modifiable) ou le cadenas |
+| Cacher ou remontrer les prix | `F2` (modifiable), une fois l'option activée |
 | Zoomer, déplacer | molette, glisser |
 | Changer d'étage | `Page préc.` / `Page suiv.` ou les boutons à droite |
 | Replier la liste des quêtes | `Q` |

@@ -6,6 +6,8 @@ use eframe::egui::{
     Response, RichText, Sense, Shape, Stroke, Vec2, ViewportCommand,
 };
 
+use tmo_core::Shelf;
+
 use crate::dashboard::{Dashboard, TITLE};
 use crate::hotkey::Action;
 use crate::state::Page;
@@ -24,9 +26,12 @@ const BORDER: f32 = 5.0;
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Place {
     page: Page,
-    /// Quête ou objet ouvert.
+    /// Quête, objet ou boss ouvert.
     id: Option<String>,
     tree: bool,
+    foe: bool,
+    /// Chapitre de l'histoire.
+    story: bool,
 }
 
 #[derive(Default)]
@@ -202,15 +207,23 @@ impl Dashboard {
             // Une demande pas encore servie compte déjà.
             let tree = state.tree.as_ref();
             let tree = tree.or(self.graph.as_ref().map(|g| &g.quest));
+            let item = state.item.as_ref().or(self.items.selected.as_ref());
+            let foe =
+                state.page == Page::Items && item.is_none() && self.items.shelf == Shelf::Bosses;
+            let story = state.page == Page::Quests && tree.is_none() && self.story;
             let id = match state.page {
+                Page::Quests if story => self.chapter.as_ref(),
                 Page::Quests => tree.or(self.selected.as_ref()),
-                Page::Items => state.item.as_ref().or(self.items.selected.as_ref()),
+                Page::Items if foe => self.items.foe.as_ref(),
+                Page::Items => item,
                 _ => None,
             };
             Place {
                 page: state.page,
                 id: id.cloned(),
                 tree: state.page == Page::Quests && tree.is_some(),
+                foe,
+                story,
             }
         };
         self.history.visit(place);
@@ -227,9 +240,19 @@ impl Dashboard {
             state.item = None;
         }
         match place.page {
+            Page::Quests if place.story => {
+                self.graph = None;
+                self.story = true;
+                self.chapter = place.id;
+            }
             Page::Quests => {
+                self.story = false;
                 self.graph = place.id.clone().filter(|_| place.tree).map(Graph::new);
                 self.selected = place.id;
+            }
+            Page::Items if place.foe => {
+                self.items.browse(Shelf::Bosses);
+                self.items.foe = place.id;
             }
             Page::Items => self.items.show(place.id),
             _ => {}
@@ -237,6 +260,7 @@ impl Dashboard {
     }
 
     fn go_home(&mut self) {
+        self.story = false;
         if let Some(graph) = self.graph.take() {
             self.selected = Some(graph.quest);
         }
@@ -368,6 +392,8 @@ mod tests {
             page,
             id: id.map(str::to_owned),
             tree: false,
+            foe: false,
+            story: false,
         }
     }
 

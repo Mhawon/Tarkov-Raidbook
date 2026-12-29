@@ -9,7 +9,7 @@ use tmo_core::listed_extracts;
 use tmo_vision::Reader;
 
 use crate::platform;
-use crate::state::{ExitScan, Exits, Shared};
+use crate::state::{ExitScan, Exits, Origin, Shared};
 
 const IDLE: Duration = Duration::from_millis(500);
 const PERIOD: Duration = Duration::from_millis(1200);
@@ -87,6 +87,8 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         if let ExitScan::Until(_) = state.exit_scan {
             state.exits = Some(exits.clone());
             if stable >= STABLE {
+                let side = exits.side(game).map(|side| (Origin::Exits, side));
+                state.set_side(side);
                 state.exit_scan = ExitScan::Off;
             }
             found = Some(exits);

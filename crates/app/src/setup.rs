@@ -56,7 +56,9 @@ impl Setup {
     }
 
     fn begin(&mut self, shared: &Shared) {
-        let state = shared.lock();
+        let mut state = shared.lock();
+        // Une lecture de l'histoire seule ne compte pas pour le setup.
+        state.session.take_if(|s| s.story);
         let step = if state.session.is_some() {
             Step::Read
         } else {
@@ -75,7 +77,6 @@ impl Setup {
         }
         let lang = shared.lock().settings.lang;
         self.footer(ui, shared, lang);
-        theme::haze(ui.painter(), ui.available_rect_before_wrap());
         let area = egui::ScrollArea::vertical().id_salt(("setup", self.step as u8));
         area.auto_shrink(false).show(ui, |ui| {
             let width = (ui.available_width() - 56.0).min(WIDTH);

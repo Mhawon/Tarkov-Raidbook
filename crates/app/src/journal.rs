@@ -7,11 +7,11 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use tmo_core::{Dataset, GameMode, QuestEvent, QuestState, log_time};
+use tmo_core::{Dataset, GameMode, QuestEvent, QuestState, Raid, Side, log_time, now};
 
 use crate::engine::Command;
 use crate::platform;
-use crate::state::{Shared, TrackerStatus, rank};
+use crate::state::{Origin, Shared, TrackerStatus, rank};
 
 const PERIOD: Duration = Duration::from_secs(2);
 /// Au lancement, un journal plus vieux ne concerne plus la partie en cours.
@@ -19,6 +19,9 @@ const RECENT: Duration = Duration::from_secs(3600);
 /// Le jeu montre la liste des extractions à l'apparition : on la guette dès le décompte.
 const STARTING_SCAN: Duration = Duration::from_secs(120);
 const STARTED_SCAN: Duration = Duration::from_secs(45);
+
+/// Lectures sans fenêtre du jeu avant de le croire fermé.
+const GONE: u32 = 5;
 
 /// Ce que le jeu écrit en chargeant une carte.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +41,8 @@ enum Event {
     RaidStarting,
     RaidStarted,
     /// Retour aux menus, ou recherche annulée.
+    /// La partie qui vient de finir continue sur une autre carte.
+    Transit,
     RaidEnded,
 }
 
@@ -64,6 +69,9 @@ fn parse(line: &str) -> Option<Event> {
     }
     if line.contains("|application|GameStarted") {
         return Some(Event::RaidStarted);
+    }
+    if line.contains("|Transit reconnect ") {
+        return Some(Event::Transit);
     }
     let ended = [
         "|SelectProfile ProfileId:",
@@ -237,6 +245,258 @@ fn history(logs: &Path, since: u64) -> [Vec<QuestEvent>; 2] {
     found
 }
 
+/// Heure réelle d'une ligne : le jeu écrit celle de l'ordinateur, sans fuseau.
+fn moment(line: &str) -> u64 {
+    platform::local_to_utc(log_time(line).unwrap_or(0))
+}
+
+/// Partie finie, telle que les journaux la racontent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Past {
+    mode: GameMode,
+    /// Plusieurs après un transit.
+    maps: Vec<Loading>,
+    raid: Raid,
+    /// La fin est écrite : sinon, le jeu s'est arrêté en pleine partie.
+    closed: bool,
+    /// Commencée depuis les menus ; sinon, c'est un retour après un plantage.
+    fresh: bool,
+}
+
+/// Parties de toutes les sessions encore sur le disque, commencées après `since`.
+fn past_raids(logs: &Path, since: u64) -> Vec<Past> {
+    let entries = fs::read_dir(logs).into_iter().flatten().flatten();
+    let sessions = entries.map(|e| e.path()).filter(|p| p.is_dir());
+    let mut all: Vec<_> = sessions
+        .flat_map(|dir| session_raids(&dir, since))
+        .collect();
+    all.sort_by_key(|p| p.raid.at);
+    // Un plantage, puis le retour dans la même partie.
+    const BACK: u64 = 60 * 60_000;
+    let mut found: Vec<Past> = Vec::new();
+    for past in all {
+        if let Some(last) = found.last_mut()
+            && !last.closed
+            && !past.fresh
+            && (last.mode, last.maps.last()) == (past.mode, past.maps.first())
+            && past.raid.at < last.raid.at + BACK
+        {
+            last.raid.seconds = (past.raid.at - last.raid.at) / 1000 + past.raid.seconds;
+            last.raid.side = last.raid.side.or(past.raid.side);
+            last.closed = past.closed;
+        } else {
+            found.push(past);
+        }
+    }
+    // Encore en cours : elle sera notée à sa fin.
+    let running = |p: &Past| !p.closed && p.raid.at + p.raid.seconds * 1000 + 5 * 60_000 > now();
+    found.retain(|p| !running(p));
+    found
+}
+
+fn session_raids(session: &Path, since: u64) -> Vec<Past> {
+    let applications = log_files(session, "application");
+    let after = SystemTime::UNIX_EPOCH + Duration::from_millis(since);
+    let changed = |path: &PathBuf| {
+        let modified = fs::metadata(path).and_then(|m| m.modified());
+        modified.map_or(true, |date| date >= after)
+    };
+    if !applications.iter().any(changed) {
+        return Vec::new();
+    }
+    let mut camp = Camp::default();
+    // Fins écrites dans les autres journaux, quelques secondes avant celui-ci.
+    let mut ends = Vec::new();
+    let mut last = 0;
+    for path in log_files(session, "backend") {
+        each_line(&path, |line| {
+            camp.request(line);
+            if line.contains("---> Request") {
+                let at = log_time(line).unwrap_or(0);
+                last = last.max(at);
+                if line.contains("/client/match/local/end") {
+                    ends.push(at);
+                }
+            }
+        });
+    }
+    for path in log_files(session, "notifications") {
+        each_line(&path, |line| {
+            if line.contains("Got notification | UserMatchOver") {
+                ends.extend(log_time(line));
+            }
+        });
+    }
+    ends.sort_unstable();
+    let mut mode = None;
+    let mut loading = None;
+    let mut found: Vec<Past> = Vec::new();
+    let mut open = false;
+    let close = |past: &mut Past, at: u64, closed: bool| {
+        let start = past.raid.at;
+        let written = ends.iter().rfind(|end| (start..=at).contains(end));
+        past.raid.seconds = written.unwrap_or(&at).saturating_sub(start) / 1000;
+        past.closed = closed || written.is_some();
+    };
+    for path in &applications {
+        each_line(path, |line| {
+            let side = camp.side();
+            let fresh = camp.prepared_now();
+            camp.line(line);
+            let Some(event) = parse(line) else { return };
+            let at = log_time(line).unwrap_or(0);
+            last = last.max(at);
+            match event {
+                Event::Mode(new) => mode = new,
+                Event::Loading(new) => loading = Some(new),
+                Event::RaidStarting => {}
+                Event::Transit => open = !found.is_empty(),
+                Event::RaidStarted => {
+                    let (Some(mode), Some(map)) = (mode, loading.clone()) else {
+                        return;
+                    };
+                    if let Some(past) = found.last_mut().filter(|_| open) {
+                        if past.maps.last() != Some(&map) {
+                            past.maps.push(map);
+                        }
+                        return;
+                    }
+                    open = true;
+                    found.push(Past {
+                        mode,
+                        maps: vec![map],
+                        raid: Raid {
+                            at,
+                            side: side.map(|(_, side)| side),
+                            ..Raid::default()
+                        },
+                        closed: false,
+                        fresh,
+                    });
+                }
+                Event::RaidEnded => {
+                    if let Some(past) = found.last_mut().filter(|_| open) {
+                        close(past, at, true);
+                    }
+                    open = false;
+                }
+            }
+        });
+    }
+    if let Some(past) = found.last_mut().filter(|_| open) {
+        close(past, last, false);
+    }
+    for past in &mut found {
+        past.raid.at = platform::local_to_utc(past.raid.at);
+    }
+    found.retain(|p| p.raid.at > since);
+    found
+}
+
+/// Reporte dans les profils les parties retrouvées, dès que les cartes sont connues.
+fn take_raids(shared: &Shared) -> bool {
+    let mut state = shared.lock();
+    if state.past.is_empty() {
+        return false;
+    }
+    let Some(data) = state.data.clone() else {
+        return false;
+    };
+    let past = std::mem::take(&mut state.past);
+    // Le setup réécrit le profil : attendre sa fin.
+    let importing = state.importing;
+    let (wait, ready): (Vec<_>, Vec<_>) = past.into_iter().partition(|p| importing[rank(p.mode)]);
+    state.past = wait;
+    let mut added = 0;
+    for mode in [GameMode::Regular, GameMode::Pve] {
+        let mine = ready.iter().filter(|p| p.mode == mode);
+        let raids = mine.map(|p| Raid {
+            maps: p.maps.iter().filter_map(|m| find(&data, m)).collect(),
+            ..p.raid.clone()
+        });
+        let raids: Vec<_> = raids.collect();
+        if raids
+            .iter()
+            .any(|r| r.at > state.profiles.get(mode).raids_since)
+        {
+            added += state.profiles.edit(mode).add_past_raids(raids);
+        }
+    }
+    added > 0
+}
+
+/// De quoi savoir si la partie se joue en PMC ou en Scav. Le jeu ne l'écrit pas ; mais avant une
+/// partie en PMC, et jamais en Scav, il demande le prix de l'assurance (vérifié sur 50 parties).
+#[derive(Default)]
+struct Camp {
+    /// Prix de l'assurance demandés, puis écrans de préparation d'une partie.
+    insured: Vec<u64>,
+    prepared: Vec<u64>,
+    /// Personnage choisi dans les menus : toujours le PMC.
+    own: Option<String>,
+    /// Début du dernier chargement, et lancement de la partie d'avant.
+    scene: u64,
+    before: u64,
+    /// Personnage de la partie, donné par les serveurs du jeu seulement.
+    exact: Option<Side>,
+}
+
+impl Camp {
+    /// Ligne du journal des échanges avec les serveurs.
+    fn request(&mut self, line: &str) {
+        if !line.contains("---> Request") {
+            return;
+        }
+        let list = if line.contains("/client/insurance/items/list/cost") {
+            &mut self.insured
+        } else if line.contains("/client/raid/configuration") {
+            &mut self.prepared
+        } else {
+            return;
+        };
+        list.extend(log_time(line));
+    }
+
+    fn line(&mut self, line: &str) {
+        let id = |mark: &str| {
+            let (_, rest) = line.split_once(mark)?;
+            let id = rest.split([' ', ',', '|']).next()?;
+            (!id.is_empty()).then(|| id.to_owned())
+        };
+        if line.contains("|scene preset path:") {
+            self.scene = log_time(line).unwrap_or(0);
+            self.exact = None;
+        } else if let Some(own) = id("|CompleteSelectedProfile ProfileId:") {
+            self.own = Some(own);
+        } else if let Some(played) = id("profileStatus: 'Profileid: ") {
+            let same = self.own.as_ref().map(|own| *own == played);
+            self.exact = same.map(|same| if same { Side::Pmc } else { Side::Scav });
+        } else if line.contains("|application|GameStarted") {
+            self.before = log_time(line).unwrap_or(0);
+        }
+    }
+
+    /// La partie a été préparée dans les menus.
+    fn prepared_now(&self) -> bool {
+        let menus = self.before..self.scene;
+        let mut times = self.insured.iter().chain(&self.prepared);
+        times.any(|t| menus.contains(t))
+    }
+
+    fn side(&self) -> Option<(Origin, Side)> {
+        if let Some(side) = self.exact {
+            return Some((Origin::Server, side));
+        }
+        let menus = |times: &[u64]| times.iter().any(|t| (self.before..self.scene).contains(t));
+        if menus(&self.insured) {
+            Some((Origin::Menus, Side::Pmc))
+        } else {
+            // Sans écran de préparation : retour dans une partie après un plantage.
+            menus(&self.prepared).then_some((Origin::Menus, Side::Scav))
+        }
+    }
+}
+
 #[derive(Default)]
 struct Tail {
     path: PathBuf,
@@ -286,6 +546,8 @@ impl Tail {
 struct Session {
     dir: PathBuf,
     application: Tail,
+    backend: Tail,
+    camp: Camp,
     notifications: Tail,
     messages: Notifications,
     /// Changements de mode de jeu, avec leur date.
@@ -297,6 +559,31 @@ struct Session {
     over: bool,
 }
 
+/// Fenêtre du jeu pendant une partie. Jamais vue, elle ne dit rien : le jeu tourne peut-être sur
+/// un autre PC, dont les journaux sont partagés.
+#[derive(Default)]
+struct Presence {
+    seen: bool,
+    missing: u32,
+}
+
+impl Presence {
+    /// Vrai quand le jeu s'est fermé en pleine partie.
+    fn gone(&mut self, raid: bool, open: bool) -> bool {
+        if !raid {
+            *self = Self::default();
+            return false;
+        }
+        self.seen |= open;
+        self.missing = if open { 0 } else { self.missing + 1 };
+        let gone = self.seen && self.missing >= GONE;
+        if gone {
+            *self = Self::default();
+        }
+        gone
+    }
+}
+
 pub fn run(shared: &Shared, repaint: impl Fn()) {
     let mut session = Session::default();
     // Dossier dont les anciennes sessions ont été relues, ou le sont en ce moment.
@@ -304,6 +591,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
     // À recopier sur TarkovTracker dès que son mode sera choisi.
     let mut unsent = Vec::new();
     let mut first = true;
+    let mut presence = Presence::default();
     loop {
         let game_dir = shared.lock().settings.game_dir.clone();
         let logs = find_logs(&game_dir);
@@ -322,6 +610,12 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             changed |= session.read(shared, dir, first);
         }
         first = false;
+        if presence.gone(shared.lock().raid.is_some(), platform::game_open()) {
+            // Fermé en pleine partie, le jeu n'en écrit pas la fin.
+            session.over = true;
+            shared.lock().leave_raid();
+            changed = true;
+        }
         changed |= session.resync(shared);
         changed |= session.show_map(shared);
         for (mode, event) in std::mem::take(&mut session.events) {
@@ -332,6 +626,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             }
         }
         changed |= take_history(shared, &mut unsent);
+        changed |= take_raids(shared);
         send_quests(shared, &mut unsent);
         if changed {
             repaint();
@@ -343,7 +638,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
 /// Relit les anciennes sessions, sur un fil à part. Ce qui arrive entre-temps attend sa fin : les
 /// dates doivent être prises dans l'ordre.
 fn read_history(shared: &Shared, logs: PathBuf) {
-    let (since, run) = {
+    let (since, raids, run) = {
         let mut state = shared.lock();
         state.history_read = false;
         state.history_run += 1;
@@ -354,7 +649,12 @@ fn read_history(shared: &Shared, logs: PathBuf) {
                 state.profiles.get(mode).seen
             }
         });
-        (seen[0].min(seen[1]), state.history_run)
+        let raids = [GameMode::Regular, GameMode::Pve].map(|m| state.profiles.get(m).raids_since);
+        (
+            seen[0].min(seen[1]),
+            raids[0].min(raids[1]),
+            state.history_run,
+        )
     };
     let shared = shared.clone();
     std::thread::spawn(move || {
@@ -370,6 +670,12 @@ fn read_history(shared: &Shared, logs: PathBuf) {
             all.dedup();
         }
         state.history_read = true;
+        drop(state);
+        let past = past_raids(&logs, raids);
+        let mut state = shared.lock();
+        if state.history_run == run {
+            state.past = past;
+        }
     });
 }
 
@@ -447,15 +753,26 @@ impl Session {
         // Au lancement, une session finie depuis longtemps ne nous apprend rien.
         let application = log_file(&self.dir, "application");
         let skip = first && !application.as_deref().is_some_and(is_recent);
+        // Avant l'autre journal, qui s'appuie sur ce qu'il dit.
+        if let Some(path) = log_file(&self.dir, "backend") {
+            self.backend.follow(path, skip);
+            for line in self.backend.lines().unwrap_or_default() {
+                self.camp.request(&line);
+            }
+        }
         if let Some(path) = application {
             self.application.follow(path, skip);
             for line in self.application.lines().unwrap_or_default() {
+                // Le début de la partie efface ce qui l'a précédée : le camp se lit avant.
+                let side = self.camp.side();
+                self.camp.line(&line);
                 let Some(event) = parse(&line) else { continue };
                 changed = true;
                 if let Event::Mode(mode) = &event {
                     self.modes.push((log_time(&line).unwrap_or(0), *mode));
                 }
-                self.apply(shared, event);
+                let at = moment(&line);
+                self.apply(shared, event, side, at);
             }
         }
         if let Some(path) = log_file(&self.dir, "notifications") {
@@ -463,7 +780,8 @@ impl Session {
             for line in self.notifications.lines().unwrap_or_default() {
                 if line.contains("Got notification | UserMatchOver") {
                     self.over = true;
-                    shared.lock().leave_raid();
+                    let at = moment(&line);
+                    shared.lock().leave_raid_at(at);
                 }
                 let Some(event) = self.messages.quest(&line) else {
                     continue;
@@ -477,7 +795,7 @@ impl Session {
         changed
     }
 
-    fn apply(&mut self, shared: &Shared, event: Event) {
+    fn apply(&mut self, shared: &Shared, event: Event, side: Option<(Origin, Side)>, at: u64) {
         let mut state = shared.lock();
         match event {
             Event::Loading(loading) => {
@@ -495,17 +813,20 @@ impl Session {
             Event::RaidStarting => {
                 state.new_raid();
                 state.countdown = true;
+                state.set_side(side);
                 state.scan_exits(STARTING_SCAN);
             }
             Event::RaidStarted => {
-                state.start_raid();
+                state.set_side(side);
+                state.start_raid_at(at);
                 if state.exits.is_none() {
                     state.scan_exits(STARTED_SCAN);
                 }
             }
+            Event::Transit => state.resume_raid(),
             Event::RaidEnded => {
                 self.over = true;
-                state.leave_raid();
+                state.leave_raid_at(at);
             }
         }
     }
@@ -555,6 +876,188 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+
+    #[test]
+    fn a_closed_game_ends_the_raid() {
+        let mut presence = Presence::default();
+        // Jamais vue : un jeu lancé sur un autre PC.
+        assert!((0..20).all(|_| !presence.gone(true, false)));
+        assert!(!presence.gone(true, true));
+        assert!((1..GONE).all(|_| !presence.gone(true, false)));
+        assert!(presence.gone(true, false));
+        assert!(!presence.gone(true, true));
+        assert!(!presence.gone(false, false));
+        assert!((0..20).all(|_| !presence.gone(true, false)));
+    }
+
+    #[test]
+    fn a_scav_has_nothing_to_insure() {
+        let mut camp = Camp::default();
+        let at = |time: &str, text: &str| format!("2025-01-01 12:{time}|1.3|Info|{text}");
+        let scene = "application|scene preset path:maps/x.bundle rcid:x";
+        let ask = |url: &str| {
+            format!("backend|---> Request HTTPS, id [1]: URL: https://x/client/{url}. ")
+        };
+        let play = |camp: &mut Camp, start: u32, urls: &[&str], id: Option<&str>| {
+            for url in urls {
+                camp.request(&at(&format!("{start}:00.1"), &ask(url)));
+            }
+            camp.line(&at(&format!("{start}:10.1"), scene));
+            // Demandé aussi pendant le chargement, quel que soit le camp.
+            camp.request(&at(&format!("{start}:20.1"), &ask("raid/configuration")));
+            if let Some(id) = id {
+                let line = format!(
+                    "application|TRACE-NetworkGameCreate profileStatus: 'Profileid: {id}, Status"
+                );
+                camp.line(&at(&format!("{start}:21.1"), &line));
+            }
+            let side = camp.side();
+            camp.line(&at(&format!("{start}:30.1"), "application|GameStarted:1"));
+            side
+        };
+        let (cost, ready) = ("insurance/items/list/cost", "raid/configuration");
+        let pmc = Some((Origin::Menus, Side::Pmc));
+        assert_eq!(play(&mut camp, 10, &[cost, ready], None), pmc);
+        assert_eq!(
+            play(&mut camp, 11, &[ready], None),
+            Some((Origin::Menus, Side::Scav))
+        );
+        assert_eq!(play(&mut camp, 12, &[], None), None);
+        camp.line(&at(
+            "13:00.1",
+            "application|CompleteSelectedProfile ProfileId:me AccountId:1",
+        ));
+        let server = |side| Some((Origin::Server, side));
+        assert_eq!(play(&mut camp, 14, &[], Some("me")), server(Side::Pmc));
+        assert_eq!(
+            play(&mut camp, 15, &[cost], Some("other")),
+            server(Side::Scav)
+        );
+        assert_eq!(play(&mut camp, 16, &[cost], None), pmc);
+    }
+
+    /// Camp de chaque partie de vrais journaux :
+    /// `TMO_LOGS=<dossier> cargo test --release -p tmo-app camps -- --ignored --nocapture`
+    #[test]
+    #[ignore = "journaux du jeu nécessaires"]
+    fn camps_of_real_logs() {
+        let logs = std::env::var("TMO_LOGS").expect("TMO_LOGS");
+        let mut sessions: Vec<_> = fs::read_dir(logs).unwrap().flatten().collect();
+        sessions.sort_by_key(|e| e.path());
+        for session in sessions.iter().map(|e| e.path()).filter(|p| p.is_dir()) {
+            let mut camp = Camp::default();
+            for path in log_files(&session, "backend") {
+                each_line(&path, |line| camp.request(line));
+            }
+            for path in log_files(&session, "application") {
+                each_line(&path, |line| {
+                    let side = camp.side();
+                    if line.contains("|application|GameStarted") {
+                        println!("{} {side:?}", &line[..16]);
+                    }
+                    camp.line(line);
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn past_raids_of_a_session() {
+        let logs = tempfile::tempdir().unwrap();
+        let write = |dir: &str, kind: &str, lines: &[(&str, &str)]| {
+            let dir = logs.path().join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            let lines = lines
+                .iter()
+                .map(|(time, text)| format!("2025-01-01 {time}.000 +00:00|1.4|Info|{text}\n"));
+            let text: String = lines.collect();
+            fs::write(dir.join(format!("x {kind}_000.log")), text).unwrap();
+        };
+        let scene = "application|scene preset path:maps/a.bundle rcid:a";
+        let other = "application|scene preset path:maps/b.bundle rcid:b";
+        let menu = "application|PrepareSelectedProfileLocally ProfileId:x";
+        let started = "application|GameStarted:1";
+        write(
+            "log_1",
+            "application",
+            &[
+                ("10:00:00", "application|Session mode: Pve"),
+                ("10:05:00", scene),
+                ("10:06:00", started),
+                ("10:26:10", menu),
+                // Un transit, puis le jeu plante.
+                ("11:00:00", scene),
+                ("11:01:00", started),
+                ("11:09:58", menu),
+                (
+                    "11:10:00",
+                    "application|Transit reconnect status:Busy location:b",
+                ),
+                ("11:10:00", other),
+                ("11:11:00", started),
+            ],
+        );
+        let ask = |url: &str| {
+            format!("backend|---> Request HTTPS, id [1]: URL: https://x/client/{url}. ")
+        };
+        let (cost, ready, end) = (
+            ask("insurance/items/list/cost"),
+            ask("raid/configuration"),
+            ask("match/local/end"),
+        );
+        write(
+            "log_1",
+            "backend",
+            &[
+                ("10:04:00", &cost),
+                ("10:04:30", &ready),
+                ("10:26:00", &end),
+                ("10:59:00", &ready),
+                ("11:20:00", &ask("x")),
+            ],
+        );
+        // Retour dans la partie, puis sa fin.
+        write(
+            "log_2",
+            "application",
+            &[
+                ("11:22:00", "application|Session mode: Pve"),
+                ("11:25:00", other),
+                ("11:26:00", started),
+                ("11:41:00", menu),
+            ],
+        );
+        let found = past_raids(logs.path(), 0);
+        let short: Vec<_> = found
+            .iter()
+            .map(|p| (p.maps.len(), p.raid.side, p.raid.seconds / 60, p.closed))
+            .collect();
+        let expected = [
+            (1, Some(Side::Pmc), 20, true),
+            (2, Some(Side::Scav), 40, true),
+        ];
+        assert_eq!(short, expected);
+        assert_eq!(past_raids(logs.path(), found[0].raid.at).len(), 1);
+    }
+
+    /// Parties retrouvées dans de vrais journaux :
+    /// `TMO_LOGS=<dossier> cargo test --release -p tmo-app raids_of_real -- --ignored --nocapture`
+    #[test]
+    #[ignore = "journaux du jeu nécessaires"]
+    fn raids_of_real_logs() {
+        let logs = std::env::var("TMO_LOGS").expect("TMO_LOGS");
+        let clock = std::time::Instant::now();
+        let found = past_raids(Path::new(&logs), 0);
+        println!("{} parties en {:?}", found.len(), clock.elapsed());
+        for p in found {
+            let at = tmo_core::date(p.raid.at);
+            let minutes = p.raid.seconds / 60;
+            println!(
+                "{at:?} {:?} {:?} {minutes} min {:?} {} {}",
+                p.mode, p.raid.side, p.maps, p.closed, p.fresh
+            );
+        }
+    }
 
     const SCENE: &str = "2025-01-01 12:00:00.123 +01:00|0.16.0.0.1|Info|application|scene preset path:maps/customs_preset.bundle rcid:customs.scenespreset.asset\n";
     const LOCATION: &str = "2025-01-01 12:01:00.123 +01:00|0.16.0.0.1|Debug|application|TRACE-NetworkGameCreate profileStatus: 'Profileid: x, Status: Busy, RaidMode: Online, Ip: 1.2.3.4, Port: 17000, Location: bigmap, Sid: s, GameMode: deathmatch, shortId: ABC123'\n";

@@ -26,7 +26,7 @@ impl Dashboard {
         let mut whole_line = graph.whole_line;
         let tree = Tree::new(quests, &quest.id, view.profile.faction.as_deref());
         let frame = Frame::new()
-            .fill(theme::PANEL)
+            .fill(theme::veil())
             .inner_margin(Margin::same(16));
         let panel = egui::Panel::right("chain").frame(frame).resizable(false);
         panel.exact_size(WIDTH).show(ui, |ui| {
