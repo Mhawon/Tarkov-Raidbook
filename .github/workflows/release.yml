@@ -44,4 +44,8 @@ jobs:
           # Brouillon d'abord : la release n'est visible qu'avec son fichier.
           gh release create "$TAG" --draft $pre --title "$TAG" --notes-file notes.txt \
             target/x86_64-pc-windows-gnu/release/tarkov-raidbook.exe
-          gh release edit "$TAG" --draft=false
+          # Plusieurs tags envoyés ensemble finissent dans le désordre : seule la plus haute version
+          # stable doit être « la dernière », celle que l'outil propose.
+          top=$(git ls-remote --refs --tags origin 'v*' | sed 's|.*refs/tags/||' | grep -v -e '-' | sort -V | tail -1)
+          if [ "$TAG" = "$top" ]; then latest=true; else latest=false; fi
+          gh release edit "$TAG" --draft=false --latest=$latest
