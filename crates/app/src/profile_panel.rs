@@ -249,7 +249,7 @@ fn profile(
     ui.data_mut(|d| d.insert_temp(id, raids));
     ui.add_space(8.0);
     if raids {
-        return raids::history(ui, shared, data, lang, mode);
+        return raids::history(ui, shared, data, lang, mode, tiles);
     }
     let mut traders: Vec<_> = data.game.quests.iter().map(|q| q.trader.as_str()).collect();
     traders.sort_unstable();

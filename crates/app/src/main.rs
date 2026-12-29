@@ -26,6 +26,7 @@ mod price_window;
 mod prices;
 mod profile_panel;
 mod quest_card;
+mod raid_sheet;
 mod raids;
 mod reading;
 mod report;

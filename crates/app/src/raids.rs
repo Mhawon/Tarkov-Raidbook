@@ -6,12 +6,17 @@ use eframe::egui::{
 use tmo_core::{Dataset, End, GameMode, Lang, Raid, Side, now};
 
 use crate::dashboard::line;
-use crate::dossier::section;
 use crate::overlay::wake;
+use crate::raid_sheet;
 use crate::state::Shared;
 use crate::text::tr;
 use crate::theme::{self, BONE, BRIGHT, GOLD, GREEN, MUTED, RED};
+use crate::tiles::Tiles;
 use crate::widgets::{choice, cross};
+
+/// Ligne de l'historique : hauteur, et largeur de sa photo.
+const ROW: f32 = 52.0;
+const PHOTO: f32 = 150.0;
 
 pub fn maps(data: &Dataset, raid: &Raid) -> String {
     let names = raid.maps.iter().map(|name| {
@@ -21,12 +26,12 @@ pub fn maps(data: &Dataset, raid: &Raid) -> String {
     names.collect::<Vec<_>>().join(", ")
 }
 
-fn end_name(lang: Lang, end: End) -> &'static str {
+pub fn end_name(lang: Lang, end: End) -> &'static str {
     let [french, english] = end.names();
     tr(lang, french, english)
 }
 
-fn end_color(end: Option<End>) -> Color32 {
+pub fn end_color(end: Option<End>) -> Color32 {
     match end.map(End::survived) {
         Some(Some(true)) => GREEN,
         Some(Some(false)) => RED,
@@ -42,7 +47,7 @@ fn length(seconds: u64) -> String {
     }
 }
 
-fn grouped(number: u64) -> String {
+pub fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
@@ -52,189 +57,6 @@ fn grouped(number: u64) -> String {
         out.push(digit);
     }
     out
-}
-
-/// Cases de même largeur : un nombre, et ce qu'il compte.
-fn figures(ui: &mut egui::Ui, all: &[(String, &str, Color32)]) {
-    const SIDE: f32 = 128.0;
-    const HEIGHT: f32 = 54.0;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-        for (value, name, color) in all {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(SIDE, HEIGHT), Sense::hover());
-            let painter = ui.painter();
-            let edge = Stroke::new(1.0, theme::EDGE);
-            painter.rect(rect, 0.0, theme::PANEL, edge, egui::StrokeKind::Inside);
-            let room = SIDE - 16.0;
-            // « Disparu au combat » : plus petit plutôt que coupé.
-            let measure = |size| {
-                let galley = painter.layout_no_wrap(value.clone(), theme::heavy(size), *color);
-                (galley.size().x <= room).then_some(galley)
-            };
-            let sizes = [19.0, 16.0, 13.5, 11.5, 10.0];
-            if let Some(galley) = sizes.into_iter().find_map(measure) {
-                let at = Pos2::new(rect.left() + 8.0, rect.top() + 19.0 - galley.size().y / 2.0);
-                painter.galley(at, galley, *color);
-            }
-            let at = Pos2::new(rect.left() + 8.0, rect.top() + 33.0);
-            line(painter, at, name, 12.0, MUTED, room);
-        }
-    });
-}
-
-/// L'essentiel d'une partie, d'un coup d'œil.
-pub fn headline(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
-    let end = raid
-        .end
-        .map_or(tr(lang, "Inconnue", "Unknown"), |end| end_name(lang, end));
-    let mut all = vec![
-        (
-            end.to_owned(),
-            tr(lang, "Issue", "Outcome"),
-            end_color(raid.end),
-        ),
-        (length(raid.seconds), tr(lang, "Durée", "Raid time"), BRIGHT),
-    ];
-    if let Some(kills) = raid.kill_count() {
-        let name = tr(lang, "Éliminations", "Kills");
-        all.push((kills.to_string(), name, BRIGHT));
-    }
-    if let Some(exp) = raid.exp {
-        all.push((grouped(exp), tr(lang, "Expérience", "Experience"), BRIGHT));
-    }
-    if let Some(far) = raid.stat("Km parcourus") {
-        let far = match lang {
-            Lang::Fr => far.replace('.', ","),
-            Lang::En => far.to_owned(),
-        };
-        all.push((
-            format!("{far} km"),
-            tr(lang, "Parcourus", "Traveled"),
-            BRIGHT,
-        ));
-    }
-    figures(ui, &all);
-    if raid.end.is_none() && raid.stats.is_empty() {
-        ui.add_space(4.0);
-        let text = tr(
-            lang,
-            "Les écrans de fin affichés par le jeu complètent ce résumé : issue, éliminations et \
-             statistiques.",
-            "The end screens shown by the game complete this summary: outcome, kills and \
-             statistics.",
-        );
-        ui.add(egui::Label::new(RichText::new(text).size(12.5).color(MUTED)).wrap());
-    }
-}
-
-/// Éliminations et statistiques, telles que le jeu les a affichées.
-pub fn details(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
-    if let Some(kills) = raid.kills.as_ref().filter(|k| !k.is_empty()) {
-        section(ui, tr(lang, "Éliminations", "Kills"));
-        let count = raid.kill_count().unwrap_or(0);
-        if count > kills.len() {
-            let text = match lang {
-                Lang::Fr => format!(
-                    "{} lignes lues sur {count} : dérouler la liste dans le jeu pour les avoir toutes.",
-                    kills.len()
-                ),
-                Lang::En => format!(
-                    "{} of {count} rows read: scroll the list in the game to get them all.",
-                    kills.len()
-                ),
-            };
-            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(MUTED)).wrap());
-        }
-        for kill in kills {
-            let size = Vec2::new(ui.available_width(), 40.0);
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            let painter = ui.painter();
-            let edge = Stroke::new(1.0, theme::EDGE);
-            painter.hline(rect.x_range(), rect.bottom(), edge);
-            let left = rect.left() + 74.0;
-            let at = |x: f32, y: f32| Pos2::new(x, rect.top() + y);
-            line(
-                painter,
-                at(rect.left(), 11.0),
-                &kill.time,
-                12.5,
-                MUTED,
-                70.0,
-            );
-            let unknown = tr(lang, "Inconnu", "Unknown");
-            let name = if kill.name.is_empty() {
-                unknown
-            } else {
-                &kill.name
-            };
-            let who = [name, &kill.faction, &kill.level];
-            let who = who.into_iter().filter(|t| !t.is_empty());
-            let who = who.collect::<Vec<_>>().join(", ");
-            let room = rect.right() - left;
-            line(painter, at(left, 3.0), &who, 14.5, BONE, room);
-            let hidden = tr(
-                lang,
-                "Détails cachés par le jeu",
-                "Details hidden by the game",
-            );
-            let how = if kill.how.is_empty() {
-                hidden
-            } else {
-                &kill.how
-            };
-            // La carte n'est répétée que si la partie en a traversé plusieurs.
-            let place = if raid.maps.len() > 1 { &kill.place } else { "" };
-            let how = [how, place];
-            let how = how.into_iter().filter(|t| !t.is_empty());
-            let how = how.collect::<Vec<_>>().join(", ");
-            line(painter, at(left, 21.0), &how, 12.5, MUTED, room);
-        }
-    }
-    if raid.stats.is_empty() {
-        return;
-    }
-    section(ui, tr(lang, "Statistiques", "Statistics"));
-    const GAP: f32 = 28.0;
-    let width = ui.available_width();
-    let columns = if width >= 620.0 { 2 } else { 1 };
-    let side = (width - GAP * (columns - 1) as f32) / columns as f32;
-    // Chaque groupe va dans la colonne la moins remplie.
-    let mut heights = [0_usize; 2];
-    let mut sorted = [Vec::new(), Vec::new()];
-    for group in &raid.stats {
-        let to = usize::from(columns == 2 && heights[1] < heights[0]);
-        heights[to] += group.stats.len() + 2;
-        sorted[to].push(group);
-    }
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = GAP;
-        for groups in sorted.iter().take(columns) {
-            ui.vertical(|ui| {
-                ui.set_width(side);
-                for group in groups {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(&group.name).size(13.0).color(MUTED));
-                    for (name, value) in &group.stats {
-                        stat(ui, name, value);
-                    }
-                    ui.add_space(6.0);
-                }
-            });
-        }
-    });
-}
-
-fn stat(ui: &mut egui::Ui, name: &str, value: &str) {
-    let size = Vec2::new(ui.available_width(), 22.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter();
-    painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::EDGE));
-    let at = rect.right_center();
-    let font = theme::heavy(13.5);
-    let taken = painter.text(at, Align2::RIGHT_CENTER, value, font, BRIGHT);
-    let room = taken.left() - rect.left() - 8.0;
-    let at = rect.min + Vec2::new(0.0, 3.0);
-    line(painter, at, name, 13.5, BONE, room);
 }
 
 /// « 14:05 », « hier », puis le nombre de jours. Le fuseau de l'ordinateur n'est pas connu ici.
@@ -251,7 +73,14 @@ fn ago(lang: Lang, at: u64) -> String {
 }
 
 /// Historique : chiffres d'ensemble, puis les parties, la dernière d'abord.
-pub fn history(ui: &mut egui::Ui, shared: &Shared, data: &Dataset, lang: Lang, mode: GameMode) {
+pub fn history(
+    ui: &mut egui::Ui,
+    shared: &Shared,
+    data: &Dataset,
+    lang: Lang,
+    mode: GameMode,
+    tiles: &mut Tiles,
+) {
     let profile = shared.lock().profiles.get(mode).clone();
     if profile.raids.is_empty() {
         let text = tr(
@@ -315,16 +144,25 @@ pub fn history(ui: &mut egui::Ui, shared: &Shared, data: &Dataset, lang: Lang, m
         let name = tr(lang, "Éliminations/partie", "Kills per raid");
         all.push((mean, name, BRIGHT));
     }
-    figures(ui, &all);
+    ui.add_space(6.0);
+    raid_sheet::numbers(ui, &all);
     ui.add_space(8.0);
     let mut remove = None;
     let mut edited = None;
     for raid in raids {
         let shown = open == Some(raid.at);
-        let size = Vec2::new(ui.available_width(), 44.0);
+        let size = Vec2::new(ui.available_width(), ROW);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         if ui.is_rect_visible(rect) {
-            row(ui, lang, data, raid, rect, shown || response.hovered());
+            row(
+                ui,
+                lang,
+                data,
+                tiles,
+                raid,
+                rect,
+                shown || response.hovered(),
+            );
         }
         response.context_menu(|ui| {
             ui.set_min_width(190.0);
@@ -356,13 +194,17 @@ pub fn history(ui: &mut egui::Ui, shared: &Shared, data: &Dataset, lang: Lang, m
             open = (!shown).then_some(raid.at);
         }
         if shown {
+            raid_sheet::hero(ui, lang, data, tiles, raid, None, 14.0);
             egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(12, 10))
+                .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
-                    headline(ui, lang, raid);
-                    ui.add_space(8.0);
+                    raid_sheet::timeline(ui, lang, raid);
+                    raid_sheet::missing(ui, lang, raid);
+                    ui.add_space(4.0);
                     edited = edited.take().or(edit(ui, lang, raid));
-                    details(ui, lang, raid);
+                    raid_sheet::kills(ui, lang, raid);
+                    raid_sheet::stats(ui, lang, raid);
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let clicked = cross(ui).clicked();
                         let text = tr(lang, "Retirer de l'historique", "Remove from the history");
@@ -407,11 +249,24 @@ fn edit(ui: &mut egui::Ui, lang: Lang, raid: &Raid) -> Option<(u64, Option<Side>
     ((side, end) != (raid.side, raid.end)).then_some((raid.at, side, end))
 }
 
-fn row(ui: &egui::Ui, lang: Lang, data: &Dataset, raid: &Raid, rect: Rect, lit: bool) {
+fn row(
+    ui: &egui::Ui,
+    lang: Lang,
+    data: &Dataset,
+    tiles: &mut Tiles,
+    raid: &Raid,
+    rect: Rect,
+    lit: bool,
+) {
     let painter = ui.painter();
-    if lit {
-        painter.rect_filled(rect, 0.0, theme::RAISED);
-    }
+    let fill = if lit { theme::RAISED } else { theme::veil() };
+    painter.rect_filled(rect, 0.0, fill);
+    // Un bandeau de la carte, qui se fond dans la ligne.
+    let photo = Rect::from_min_size(rect.min, Vec2::new(PHOTO, rect.height()));
+    raid_sheet::photo(painter, photo, tiles, raid, |at| {
+        let light = if lit { 1.0 } else { 0.8 };
+        (light, ((1.0 - at.x) * 2.0).clamp(0.0, 1.0))
+    });
     painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::EDGE));
     let bar = Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height()));
     painter.rect_filled(bar, 0.0, end_color(raid.end));
@@ -429,10 +284,10 @@ fn row(ui: &egui::Ui, lang: Lang, data: &Dataset, raid: &Raid, rect: Rect, lit: 
     let at = Pos2::new(right, middle + 9.0);
     let when = ago(lang, raid.at + raid.seconds * 1000);
     let under = painter.text(at, Align2::RIGHT_CENTER, when, small, MUTED);
-    let left = rect.left() + 14.0;
+    let left = rect.left() + PHOTO - 14.0;
     let room = shown.left().min(under.left()) - left - 12.0;
-    let at = Pos2::new(left, rect.top() + 4.0);
-    line(painter, at, &maps(data, raid), 14.5, BONE, room);
+    let at = Pos2::new(left, rect.top() + 7.0);
+    line(painter, at, &maps(data, raid), 15.5, BONE, room);
     let mut about = Vec::new();
     match raid.side {
         Some(Side::Pmc) => about.push("PMC".to_owned()),
@@ -449,6 +304,6 @@ fn row(ui: &egui::Ui, lang: Lang, data: &Dataset, raid: &Raid, rect: Rect, lit: 
             (n, Lang::En) => format!("{n} kills"),
         });
     }
-    let at = Pos2::new(left, rect.top() + 23.0);
+    let at = Pos2::new(left, rect.top() + 29.0);
     line(painter, at, &about.join(", "), 12.5, MUTED, room);
 }

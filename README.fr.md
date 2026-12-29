@@ -44,6 +44,8 @@ L'outil ne touche pas au jeu : ni lecture mémoire, ni injection. Il lit l'écra
 
 ![Page Cultistes](docs/images/cultists.webp)
 
+![Rapport de partie](docs/images/report.webp)
+
 ![Prix d'un objet inspecté](docs/images/price.webp)
 
 ## Installation

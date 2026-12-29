@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Frame, Margin, RichText};
 use tmo_core::{Dataset, GameMode, Lang, Objective, Profile, Quest, QuestState, Raid, Side, now};
 
-use crate::dossier::section;
+use crate::dashboard::line;
+use crate::dossier::{portrait, section};
 use crate::overlay::wake;
-use crate::quest_card::{Card, Mark, quest_color, state_box, trader_icon};
-use crate::raids;
+use crate::quest_card::{Card, Mark, paint_trader, quest_color, state_box};
+use crate::raid_sheet;
 use crate::settings::Pending;
 use crate::state::Shared;
 use crate::text::tr;
@@ -188,10 +189,6 @@ pub fn show(
     let pending = card.settings.pending(report.start.mode);
     let lines = report.lines(data, card.profile, pending);
     let changes = report.changes(data, card.profile);
-    ui.label(theme::title(
-        tr(lang, "Rapport de partie", "Raid report"),
-        24.0,
-    ));
     let fallback = Arc::new(Raid {
         at: report.start.date,
         maps: report.start.maps.clone(),
@@ -199,101 +196,176 @@ pub fn show(
         ..Raid::default()
     });
     let raid = shared.lock().ended_raid().cloned().unwrap_or(fallback);
-    // Hauteur des boutons, pour que le texte soit à mi-hauteur.
-    ui.spacing_mut().interact_size.y = 27.0;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(raids::maps(data, &raid)).color(theme::MUTED));
-        ui.add_space(8.0);
-        let mut side = raid.side;
-        let sides = [(Some(Side::Pmc), "PMC"), (Some(Side::Scav), "Scav")];
-        choice(ui, &mut side, &sides);
-        if side != raid.side
-            && let Some(side) = side
-        {
-            shared.lock().correct_side(side);
-            wake(ui.ctx());
-        }
-    });
-    ui.add_space(6.0);
-    raids::headline(ui, lang, &raid);
-    ui.add_space(8.0);
+    ui.spacing_mut().item_spacing.y = 4.0;
     let ask = !lines.is_empty() || !pending.is_empty() && raid.side != Some(Side::Scav);
-    ui.horizontal(|ui| {
-        if !ask {
-            if ui.add(primary(tr(lang, "Fermer", "Close"))).clicked() {
-                shared.lock().report = None;
-                wake(ui.ctx());
-            }
-            return;
-        }
-        card.raid_answers(ui);
+    let height = (ui.available_height() - BAR).max(120.0);
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .max_height(height)
+        .show(ui, |ui| {
+            let title = tr(lang, "Rapport de partie", "Raid report");
+            let margin = f32::from(MARGIN);
+            let area = raid_sheet::hero(ui, lang, data, tiles, &raid, Some(title), margin);
+            side_choice(ui, shared, &raid, area);
+            let frame = Frame::new().inner_margin(Margin::symmetric(MARGIN, 14));
+            frame.show(ui, |ui| {
+                raid_sheet::timeline(ui, lang, &raid);
+                raid_sheet::missing(ui, lang, &raid);
+                let quests = !lines.is_empty() || !changes.is_empty();
+                let kills = raid.kills.as_ref().is_some_and(|k| !k.is_empty());
+                let width = ui.available_width();
+                if quests && kills && width >= 900.0 {
+                    const GAP: f32 = 28.0;
+                    let side = (width - GAP) / 2.0;
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        ui.vertical(|ui| {
+                            ui.set_width(side);
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            progress(ui, shared, card, tiles, &changes, &lines);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(side);
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            raid_sheet::kills(ui, lang, &raid);
+                        });
+                    });
+                } else {
+                    progress(ui, shared, card, tiles, &changes, &lines);
+                    // À part : le tableau colle ses lignes.
+                    ui.vertical(|ui| raid_sheet::kills(ui, lang, &raid));
+                }
+                raid_sheet::stats(ui, lang, &raid);
+            });
+        });
+    let ticked = lines.iter().filter(|l| l.on && l.group != Group::Gained);
+    answers(ui, shared, card, ask, ticked.count());
+}
+
+/// Marge des côtés, et hauteur de la barre de réponse.
+const MARGIN: i8 = 28;
+const BAR: f32 = 62.0;
+
+/// PMC ou Scav, dans le coin de la photo.
+fn side_choice(ui: &mut egui::Ui, shared: &Shared, raid: &Raid, area: egui::Rect) {
+    let corner = area.right_top() + egui::Vec2::new(-f32::from(MARGIN), 24.0);
+    let place = egui::Rect::from_min_max(
+        corner - egui::Vec2::new(200.0, 0.0),
+        corner + egui::Vec2::new(0.0, 30.0),
+    );
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(layout));
+    let mut side = raid.side;
+    let sides = [(Some(Side::Pmc), "PMC"), (Some(Side::Scav), "Scav")];
+    choice(&mut ui, &mut side, &sides);
+    if side != raid.side
+        && let Some(side) = side
+    {
+        shared.lock().correct_side(side);
+        wake(ui.ctx());
+    }
+}
+
+/// Barre du bas, toujours visible : la réponse, et ce qu'elle reportera.
+fn answers(ui: &mut egui::Ui, shared: &Shared, card: &Card, ask: bool, ticked: usize) {
+    let lang = card.settings.lang;
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(rect, 0.0, theme::glass());
+    let edge = egui::Stroke::new(1.0, theme::EDGE);
+    ui.painter().hline(rect.x_range(), rect.top(), edge);
+    let inside = rect.shrink2(egui::Vec2::new(f32::from(MARGIN), 0.0));
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inside).layout(layout));
+    ui.spacing_mut().button_padding = egui::Vec2::new(16.0, 7.0);
+    ui.spacing_mut().item_spacing.x = 10.0;
+    let mut close = false;
+    if ask {
+        card.raid_answers(&mut ui);
         let hint = tr(
             lang,
             "Fermer sans rien changer ; ce qui est en attente le reste",
             "Close without changes; what is waiting keeps waiting",
         );
-        if ui
-            .button(tr(lang, "Plus tard", "Later"))
-            .on_hover_text(hint)
-            .clicked()
-        {
-            shared.lock().report = None;
-            wake(ui.ctx());
-        }
-    });
-    ui.add_space(8.0);
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            if !changes.is_empty() {
-                section(ui, tr(lang, "D'après le jeu", "From the game"));
-                for (quest, state) in changes {
-                    quest_line(ui, tiles, quest, Some(state_name(lang, state)));
-                }
-            }
-            for (group, title) in [
-                (
-                    Group::Waiting,
-                    tr(
-                        lang,
-                        "En attente de l'extraction",
-                        "Waiting for the extraction",
-                    ),
-                ),
-                (
-                    Group::Gained,
-                    tr(
-                        lang,
-                        "Validé pendant la partie",
-                        "Completed during the raid",
-                    ),
-                ),
-                (
-                    Group::Left,
-                    tr(
-                        lang,
-                        "Restait à faire : cocher ce qui a été fait",
-                        "Was left to do: tick what was done",
-                    ),
-                ),
-            ] {
-                let mine: Vec<_> = lines.iter().filter(|l| l.group == group).collect();
-                if mine.is_empty() {
-                    continue;
-                }
-                section(ui, title);
-                let mut last = "";
-                for line in mine {
-                    if last != line.quest.id {
-                        last = &line.quest.id;
-                        quest_line(ui, tiles, line.quest, None);
-                    }
-                    step_line(ui, shared, card, line, lang);
-                }
-            }
-            // Après ce qui demande une réponse.
-            raids::details(ui, lang, &raid);
+        let later = ui.button(tr(lang, "Plus tard", "Later"));
+        close = later.on_hover_text(hint).clicked();
+        let text = match (ticked, lang) {
+            (0, Lang::Fr) => "Aucune étape cochée".to_owned(),
+            (1, Lang::Fr) => "1 étape cochée".to_owned(),
+            (n, Lang::Fr) => format!("{n} étapes cochées"),
+            (0, Lang::En) => "No step ticked".to_owned(),
+            (1, Lang::En) => "1 step ticked".to_owned(),
+            (n, Lang::En) => format!("{n} steps ticked"),
+        };
+        let color = if ticked > 0 {
+            theme::GREEN
+        } else {
+            theme::MUTED
+        };
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
         });
+    } else {
+        close |= ui.add(primary(tr(lang, "Fermer", "Close"))).clicked();
+    }
+    if close {
+        shared.lock().report = None;
+        wake(ui.ctx());
+    }
+}
+
+/// Quêtes : ce que le jeu a annoncé, puis ce qui se confirme ici.
+fn progress(
+    ui: &mut egui::Ui,
+    shared: &Shared,
+    card: &Card,
+    tiles: &mut Tiles,
+    changes: &[(&Quest, QuestState)],
+    lines: &[Line],
+) {
+    let lang = card.settings.lang;
+    if !changes.is_empty() {
+        section(ui, tr(lang, "D'après le jeu", "From the game"));
+        for (quest, state) in changes {
+            quest_card(ui, tiles, quest, Some(*state), lang, |_| {});
+        }
+    }
+    let waiting = tr(
+        lang,
+        "En attente de l'extraction",
+        "Waiting for the extraction",
+    );
+    let gained = tr(
+        lang,
+        "Validé pendant la partie",
+        "Completed during the raid",
+    );
+    let left = tr(lang, "Restait à faire", "Was left to do");
+    for (group, title) in [
+        (Group::Waiting, waiting),
+        (Group::Gained, gained),
+        (Group::Left, left),
+    ] {
+        let mine: Vec<_> = lines.iter().filter(|l| l.group == group).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        section(ui, title);
+        if group == Group::Left {
+            let text = tr(
+                lang,
+                "Cocher ce qui a été fait pendant cette partie.",
+                "Tick what was done during this raid.",
+            );
+            raid_sheet::note(ui, text);
+        }
+        for steps in mine.chunk_by(|a, b| a.quest.id == b.quest.id) {
+            quest_card(ui, tiles, steps[0].quest, None, lang, |ui| {
+                for step in steps {
+                    step_line(ui, shared, card, step, lang);
+                }
+            });
+        }
+    }
 }
 
 fn state_name(lang: Lang, state: QuestState) -> &'static str {
@@ -304,46 +376,100 @@ fn state_name(lang: Lang, state: QuestState) -> &'static str {
     }
 }
 
-fn quest_line(ui: &mut egui::Ui, tiles: &mut Tiles, quest: &Quest, state: Option<&str>) {
+/// Une quête et ses étapes, dans un cadre ; le trait de gauche a sa couleur sur la carte.
+fn quest_card(
+    ui: &mut egui::Ui,
+    tiles: &mut Tiles,
+    quest: &Quest,
+    state: Option<QuestState>,
+    lang: Lang,
+    steps: impl FnOnce(&mut egui::Ui),
+) {
+    const HEAD: f32 = 44.0;
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        trader_icon(ui, tiles, &quest.trader);
-        ui.label(RichText::new(&quest.name).color(quest_color(&quest.id)));
+    let frame = Frame::new().fill(theme::veil()).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let size = egui::Vec2::new(ui.available_width(), HEAD);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let corner = rect.min + egui::Vec2::new(12.0, 6.0);
+        let icon = egui::Rect::from_min_size(corner, egui::Vec2::splat(HEAD - 12.0));
+        portrait(ui.painter(), icon, |painter, rect| {
+            paint_trader(painter, rect, tiles, &quest.trader);
+        });
+        let mut right = rect.right() - 12.0;
         if let Some(state) = state {
-            ui.label(RichText::new(state).color(theme::MUTED));
+            let color = match state {
+                QuestState::Taken => theme::BONE,
+                QuestState::Done => theme::GREEN,
+                QuestState::Failed => theme::RED,
+            };
+            let at = egui::Pos2::new(right, rect.center().y);
+            let font = egui::FontId::proportional(13.5);
+            let align = egui::Align2::RIGHT_CENTER;
+            let text = state_name(lang, state);
+            right = ui.painter().text(at, align, text, font, color).left() - 10.0;
         }
+        let at = egui::Pos2::new(icon.right() + 10.0, rect.center().y - 10.0);
+        let color = theme::BRIGHT;
+        line(ui.painter(), at, &quest.name, 15.5, color, right - at.x);
+        steps(ui);
     });
+    let rect = frame.response.rect;
+    let bar = egui::Rect::from_min_size(rect.min, egui::Vec2::new(3.0, rect.height()));
+    ui.painter().rect_filled(bar, 0.0, quest_color(&quest.id));
 }
 
 fn step_line(ui: &mut egui::Ui, shared: &Shared, card: &Card, line: &Line, lang: Lang) {
-    ui.horizontal_top(|ui| {
-        ui.add_space(26.0);
-        let mark = if line.on { Mark::Done } else { Mark::Todo };
-        let text = match line.step {
-            Some(step) => step.text.as_str(),
-            None => tr(lang, "Quête entière", "Whole quest"),
-        };
-        let mut clicked = state_box(ui, mark).clicked();
-        let color = if line.on { theme::BRIGHT } else { theme::BONE };
-        let label = egui::Label::new(RichText::new(text).color(color)).wrap();
-        let label = ui.add(label.sense(egui::Sense::click()));
-        clicked |= label
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked();
-        if clicked && let Some(report) = &mut shared.lock().report {
-            let id = line.id();
-            if !report.flipped.remove(id) {
-                report.flipped.insert(id.to_owned());
-            }
-        }
-    });
-    if let Some(step) = line
+    // Place du compteur, à droite du texte.
+    const COUNTER: f32 = 178.0;
+    let back = ui.painter().add(egui::Shape::Noop);
+    let counted = line
         .step
-        .filter(|o| o.count > 1 && line.group == Group::Left)
-    {
-        ui.horizontal(|ui| {
-            ui.add_space(26.0);
-            card.counter(ui, step);
+        .filter(|o| o.count > 1 && line.group == Group::Left);
+    let mut clicked = false;
+    let frame = Frame::new().inner_margin(Margin {
+        left: 19,
+        right: 12,
+        top: 6,
+        bottom: 6,
+    });
+    let row = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_top(|ui| {
+            let mark = if line.on { Mark::Done } else { Mark::Todo };
+            let text = match line.step {
+                Some(step) => step.text.as_str(),
+                None => tr(lang, "Quête entière", "Whole quest"),
+            };
+            clicked |= state_box(ui, mark).clicked();
+            let color = if line.on { theme::BRIGHT } else { theme::BONE };
+            let taken = if counted.is_some() { COUNTER } else { 0.0 };
+            let size = egui::Vec2::new((ui.available_width() - taken).max(80.0), 0.0);
+            let layout = egui::Layout::top_down(egui::Align::LEFT);
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                ui.set_width(size.x);
+                let label = egui::Label::new(RichText::new(text).color(color)).wrap();
+                let label = ui.add(label.sense(egui::Sense::click()));
+                let hand = egui::CursorIcon::PointingHand;
+                clicked |= label.on_hover_cursor(hand).clicked();
+            });
+            if let Some(step) = counted {
+                card.counter(ui, step);
+            }
         });
+    });
+    let rect = row.response.rect;
+    if line.on {
+        let fill = raid_sheet::ticked();
+        ui.painter()
+            .set(back, egui::Shape::rect_filled(rect, 0.0, fill));
+    }
+    let edge = egui::Stroke::new(1.0, theme::EDGE.gamma_multiply(0.6));
+    ui.painter().hline(rect.x_range(), rect.top(), edge);
+    if clicked && let Some(report) = &mut shared.lock().report {
+        let id = line.id();
+        if !report.flipped.remove(id) {
+            report.flipped.insert(id.to_owned());
+        }
     }
 }

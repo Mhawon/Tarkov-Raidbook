@@ -46,6 +46,8 @@ The interface is available in English and French; these screenshots are in Frenc
 
 ![Cultists page](docs/images/cultists.webp)
 
+![Raid report](docs/images/report.webp)
+
 ![Price of an inspected item](docs/images/price.webp)
 
 ## Installation

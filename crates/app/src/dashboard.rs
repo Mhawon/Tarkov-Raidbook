@@ -17,6 +17,7 @@ use crate::overlay::wake;
 use crate::quest_card::{
     Card, GREY, focus_mark, paint_trader, quest_state, reason_text, search_field,
 };
+use crate::raid_sheet::photo_of;
 use crate::report;
 use crate::settings::Settings;
 use crate::state::{Page, Shared, TrackerStatus};
@@ -309,6 +310,10 @@ impl Dashboard {
         });
         let report = self.shared.lock().report.clone();
         if let Some(report) = report.filter(|r| r.start.mode == settings.mode) {
+            // La page entière prend l'ambiance de la carte jouée.
+            let raid = self.shared.lock().ended_raid().cloned();
+            let photo = raid.and_then(|raid| photo_of(&raid));
+            self.scene(Page::Quests, photo.as_ref());
             let ctx = ui.ctx().clone();
             let card = Card {
                 shared: &self.shared,
@@ -318,11 +323,7 @@ impl Dashboard {
                 rules: Some(&rules),
                 cache: &self.cache,
             };
-            let frame = Frame::new().inner_margin(Margin::same(28));
-            frame.show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(900.0));
-                report::show(ui, &self.shared, &card, &mut self.tiles, &data, &report);
-            });
+            report::show(ui, &self.shared, &card, &mut self.tiles, &data, &report);
             return;
         }
         if let Some(quest) = self.shared.lock().tree.take() {
