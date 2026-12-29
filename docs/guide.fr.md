@@ -60,12 +60,13 @@ Prix de tarkov.dev pour le mode de jeu choisi, renouvelés toutes les 15 minutes
 
 ## Planque
 
-- À gauche, toutes les constructions, avec leur niveau et ce qui manque pour le suivant.
+- À gauche, les constructions en trois groupes : à améliorer, pas encore construites (en rouge, sous cadenas), au niveau maximal. Dessous, ce qui manque pour le niveau suivant.
+- Un objet est une case, avec le nombre réuni et celui demandé : cadre vert quand tout y est, « FIR » s'il doit être trouvé en partie. Au survol, « - » et « + » règlent le nombre, la coche réunit tout d'un coup.
 - **Lecture dans le jeu** : hors partie, ouvrir la planque et la parcourir. Les pastilles visibles sont lues toutes seules : dessin, niveau, ou cadenas. Celles qui sont cachées par une autre ou hors de l'écran gardent leur niveau ; déplacer la vue suffit. Se désactive dans les réglages, « Niveaux de la planque ».
 - **À la main** : « - » et « + » dans la fiche. Les constructions qu'un niveau demandait sont relevées aussi. Le mur abîmé n'est pas toujours visible dans le jeu : il se règle ainsi.
 - **Pour le niveau suivant** : objets, argent, autres constructions, niveaux de marchands, compétences et durée. L'outil ne connaît ni l'argent ni les compétences : ils sont seulement rappelés.
 - **C'est construit** : passe au niveau suivant et retire les objets utilisés de ceux réunis.
-- **Tous les prochains niveaux** : les mêmes objets, additionnés. Le nombre réuni est le même que dans la page « Besoins ».
+- **Tous les prochains niveaux** : les mêmes objets, rangés par construction ou additionnés. Le nombre réuni est le même que dans la page « Besoins ».
 
 ## Cultistes
 
@@ -97,6 +98,7 @@ Au premier lancement, le setup tient en trois étapes :
 - À droite de l'arbre, de quoi accomplir la quête : avancement, objectifs, et objets à réunir, pour elle et ses prérequis ou pour toute la ligne. Les objets déjà en réserve se comptent à la main ; valider une quête retire ceux qu'elle a consommés.
 - En haut, les marchands avec leur niveau, leur réputation et le nombre de quêtes prises ; un clic filtre la liste : **prises**, **disponibles**, **verrouillées**, **terminées**. « À confirmer » : la quête dépend d'une condition absente des données publiques.
 - En dessous, le type : **éliminer**, **récolter**, **poser** (cacher un objet ou poser une balise), **explorer**, **armes** (à assembler), **autres**. Il se combine avec l'état et le marchand ; un second clic le retire. Une quête qui mêle plusieurs sortes d'étapes est dans chaque type.
+- À droite de chaque quête, l'argent et la réputation qu'elle rapporte. Au survol, toutes les récompenses. Une colonne très étroite les cache.
 - Dans le jeu, les quêtes d'un marchand s'ouvrent par petits groupes : il faut en finir plusieurs de son niveau actuel, ou atteindre le niveau suivant. L'outil fait ce compte d'après le profil.
 - Le niveau d'un marchand se calcule d'après sa réputation et le niveau du joueur. La réputation augmente avec chaque quête rendue et reste « estimée » tant qu'elle n'est pas corrigée avec la valeur du jeu. Le gain des dernières 24 heures est affiché.
 - « Voir sur la carte » ouvre la carte sur la quête. « Ne montrer qu'elle », au clic droit, n'y laisse qu'elle.

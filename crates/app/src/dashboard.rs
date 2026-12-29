@@ -9,6 +9,7 @@ use eframe::egui::{
 };
 use tmo_core::{Dataset, Lang, Profile, Quest, QuestView, Rect, Rules, Status, now, whole};
 
+use crate::chain::reward_hint;
 use crate::dossier::{Viewer, marks, portrait};
 use crate::engine::Command;
 use crate::goals::Goal;
@@ -639,8 +640,22 @@ impl Dashboard {
         };
         let text = icon.right_top() + Vec2::new(10.0, -2.0);
         let focused = open && view.settings.focus.as_ref() == Some(id);
-        let width = rect.right() - if focused { 38.0 } else { 12.0 } - text.x;
+        let right = rect.right() - if focused { 38.0 } else { 12.0 };
+        // Dans une colonne très étroite, le nom passe avant les gains.
+        let [first, second] = if right - text.x > 170.0 {
+            let dim = !open && !selected;
+            let top = egui::Pos2::new(right, icon.top());
+            quest_gains(ui.painter(), &mut self.tiles, quest.quest, lang, top, dim)
+        } else {
+            [0.0; 2]
+        };
+        let width = right - first - text.x;
         line(ui.painter(), text, &quest.quest.name, 15.0, color, width);
+        let gains = egui::Rect::from_min_max(
+            egui::Pos2::new(right - first.max(second), rect.top()),
+            egui::Pos2::new(right, rect.bottom()),
+        );
+        let width = right - second - text.x;
         let under = icon.left_bottom() + Vec2::new(icon.width() + 10.0, -14.0);
         if quest.status == Status::Locked {
             let reasons = view.rules.reasons(quest.quest);
@@ -682,6 +697,21 @@ impl Dashboard {
         }
         let ctx = ui.ctx().clone();
         self.card(&ctx, view).context(&response, quest);
+        let over = ui.rect_contains_pointer(gains) && gains.width() > 0.0;
+        let response = if over {
+            let tiles = &mut self.tiles;
+            response.on_hover_ui(|ui| {
+                ui.set_max_width(320.0);
+                ui.label(theme::title(tr(lang, "Récompenses", "Rewards"), 15.0));
+                for (trader, amount) in &quest.quest.standing {
+                    let text = format!("{} {}", trader_name(lang, trader), signed(lang, *amount));
+                    ui.label(text);
+                }
+                reward_hint(ui, tiles, quest.quest, lang);
+            })
+        } else {
+            response
+        };
         if response.clicked() {
             self.selected = Some(id.clone());
         }
@@ -725,6 +755,78 @@ fn map_names<'d>(data: &'d Dataset, quest: &Quest) -> Vec<&'d str> {
 }
 
 /// Nombre signé, avec la virgule en français.
+/// Argent et réputation d'une quête, à droite de sa ligne : la place prise en haut et en bas.
+fn quest_gains(
+    painter: &egui::Painter,
+    tiles: &mut Tiles,
+    quest: &Quest,
+    lang: Lang,
+    corner: egui::Pos2,
+    dim: bool,
+) -> [f32; 2] {
+    const ICON: f32 = 16.0;
+    const GAP: f32 = 10.0;
+    let ink = |color: Color32| {
+        if dim {
+            color.gamma_multiply(0.6)
+        } else {
+            color
+        }
+    };
+    let write = |text: String, color: Color32, top: f32| {
+        let galley = painter.layout_no_wrap(text, theme::heavy(13.0), ink(color));
+        let left = corner.x - galley.size().x;
+        painter.galley(egui::Pos2::new(left, top), galley, ink(color));
+        // Le dessin, à gauche du nombre.
+        egui::Rect::from_min_size(egui::Pos2::new(left - ICON - 4.0, top), Vec2::splat(ICON))
+    };
+    let mut taken = [0.0; 2];
+    if let Some(money) = quest.reward.items.iter().find(|i| i.is_money()) {
+        let icon = write(short(lang, money.count), theme::BONE, corner.y);
+        if let Some(texture) = tiles.icon(&money.id) {
+            let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0));
+            let tint = Color32::from_white_alpha(if dim { 130 } else { 255 });
+            painter.image(texture, icon, uv, tint);
+        }
+        taken[0] = corner.x - icon.left() + GAP;
+    }
+    let mine = quest.standing.iter().find(|(id, _)| *id == quest.trader);
+    if let Some((_, amount)) = mine.or(quest.standing.first()) {
+        let color = if *amount < 0.0 {
+            theme::RED
+        } else {
+            theme::GREEN
+        };
+        let icon = write(signed(lang, *amount), color, corner.y + 20.0);
+        // Buste : ce que le marchand pense du joueur.
+        let middle = icon.center();
+        painter.circle_filled(middle - Vec2::new(0.0, 3.5), 3.0, ink(color));
+        let body = egui::Rect::from_center_size(middle + Vec2::new(0.0, 4.0), Vec2::new(11.0, 6.0));
+        let round = egui::CornerRadius {
+            nw: 5,
+            ne: 5,
+            sw: 0,
+            se: 0,
+        };
+        painter.rect_filled(body, round, ink(color));
+        taken[1] = corner.x - icon.left() + GAP;
+    }
+    taken
+}
+
+/// « 45k », « 1,2M » : une ligne de liste n'a pas la place du nombre entier.
+fn short(lang: Lang, count: u32) -> String {
+    let text = match count {
+        0..1_000 => return count.to_string(),
+        1_000..1_000_000 => return format!("{}k", (count + 500) / 1_000),
+        _ => format!("{:.1}M", f64::from(count) / 1e6),
+    };
+    match lang {
+        Lang::Fr => text.replace('.', ","),
+        Lang::En => text,
+    }
+}
+
 pub fn signed(lang: Lang, amount: f64) -> String {
     // Une somme vide vaut « -0 ».
     let text = format!("{amount:+.2}").replace("-0.00", "+0.00");
