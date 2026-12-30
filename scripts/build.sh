@@ -21,17 +21,20 @@ cargo test --locked
 cargo build --locked --release -p tmo-app --target "$target"
 scripts/check-exe.py "target/$target/release/tarkov-raidbook.exe"
 
-mkdir -p dist
-exe="dist/tarkov-raidbook-$version.exe"
-cp "target/$target/release/tarkov-raidbook.exe" "$exe"
-
-# Les deux dernières versions suffisent : la nouvelle et celle d'avant, pour revenir en arrière.
-ls -t dist/tarkov-*.exe | tail -n +3 | xargs -r rm --
+# Pas de version dans le nom : la mise à jour garde le nom du fichier, il deviendrait faux.
+# Celle d'avant reste dans dist/precedente/, pour revenir en arrière.
+built="target/$target/release/tarkov-raidbook.exe"
+exe=dist/tarkov-raidbook.exe
+mkdir -p dist/precedente
+if [ -f "$exe" ] && ! cmp -s "$built" "$exe"; then
+  mv -f "$exe" dist/precedente/
+fi
+cp "$built" "$exe"
 
 [ -n "$keep" ] || cargo clean
 
 echo
-echo "Prêt : $exe"
+echo "Prêt : $exe ($version)"
 sha256sum "$exe" | cut -d' ' -f1
 if [ -n "$(git status --porcelain)" ]; then
   echo "Pas encore commité :"
