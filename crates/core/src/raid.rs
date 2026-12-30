@@ -102,6 +102,7 @@ pub struct Raid {
     pub side: Option<Side>,
     pub end: Option<End>,
     /// Durée donnée par le jeu, sinon mesurée par l'outil.
+    #[serde(deserialize_with = "saved_seconds")]
     pub seconds: u64,
     pub exp: Option<u64>,
     /// Aucune valeur : la liste n'a pas été vue.
@@ -347,7 +348,18 @@ fn duration(text: &str) -> Option<u64> {
     let &[hours, minutes, seconds] = parts.as_slice() else {
         return None;
     };
-    (minutes < 60 && seconds < 60).then_some(hours * 3600 + minutes * 60 + seconds)
+    (minutes < 60 && seconds < 60).then_some(two_digit_hours(hours * 3600 + minutes * 60 + seconds))
+}
+
+/// Le jeu écrit les heures sur deux chiffres : un troisième est l'icône d'à côté, collée au texte
+/// (« 900:20:22 »).
+fn two_digit_hours(seconds: u64) -> u64 {
+    seconds % (100 * 3600)
+}
+
+/// Répare les durées enregistrées avant la 0.57.1.
+fn saved_seconds<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u64, D::Error> {
+    serde::Deserialize::deserialize(from).map(two_digit_hours)
 }
 
 /// Lignes de texte : ce qui est à la même hauteur, de gauche à droite.
@@ -505,6 +517,19 @@ mod tests {
             y: *y,
         };
         all.iter().map(word).collect()
+    }
+
+    #[test]
+    fn an_icon_read_as_a_digit_is_not_hours() {
+        for text in ["00:20:22", "9 00:20:22", "900:20:22"] {
+            assert_eq!(duration(text), Some(1222), "{text}");
+        }
+        assert_eq!(duration("901:20:22"), Some(4822));
+        // Partie enregistrée avec cette faute, puis sans durée.
+        let saved = |text| serde_json::from_str::<Raid>(text).unwrap().seconds;
+        assert_eq!(saved(r#"{"at":1,"seconds":3241222}"#), 1222);
+        assert_eq!(saved(r#"{"at":1,"seconds":1842}"#), 1842);
+        assert_eq!(saved(r#"{"at":1}"#), 0);
     }
 
     #[test]

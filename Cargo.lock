@@ -2935,7 +2935,7 @@ dependencies = [
 
 [[package]]
 name = "tmo-app"
-version = "0.57.0"
+version = "0.57.1"
 dependencies = [
  "eframe",
  "global-hotkey",
@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "tmo-core"
-version = "0.57.0"
+version = "0.57.1"
 dependencies = [
  "image",
  "resvg",
@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "tmo-vision"
-version = "0.57.0"
+version = "0.57.1"
 dependencies = [
  "image",
  "rten",
