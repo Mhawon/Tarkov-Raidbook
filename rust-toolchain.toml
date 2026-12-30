@@ -1,0 +1,7 @@
+# Version figée : à partir de Rust 1.101, windows-gnu demande binutils 2.44, absent d'Ubuntu 24.04 et
+# de Debian 12. Avec un binutils plus ancien, le .exe compile mais plante au lancement sous Windows.
+[toolchain]
+channel = "1.99.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-gnu"]

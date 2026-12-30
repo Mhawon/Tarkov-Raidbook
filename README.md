@@ -88,7 +88,7 @@ The tool looks for a new version in the public GitHub repository's releases, at 
 scripts/build.sh
 ```
 
-Runs the checks and tests, puts the Windows `.exe` in `dist/`, then cleans up (`--keep` leaves `target/` in place for faster rebuilds). It needs stable Rust, the `x86_64-pc-windows-gnu` target and mingw-w64.
+Runs the checks and tests, puts the Windows `.exe` in `dist/`, then cleans up (`--keep` leaves `target/` in place for faster rebuilds). It needs rustup, which installs the Rust version set in `rust-toolchain.toml`, Python 3 and mingw-w64.
 
 ## Credits and licence
 

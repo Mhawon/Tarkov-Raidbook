@@ -25,10 +25,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Installer Rust stable
+      - name: Installer Rust (version de rust-toolchain.toml)
         run: |
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal \
-            --default-toolchain stable --component rustfmt,clippy
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Format
         run: cargo fmt --check
@@ -49,12 +48,12 @@ jobs:
       - name: Installer Rust et mingw-w64
         run: |
           apt-get update -qq && apt-get install -y -qq gcc-mingw-w64-x86-64 jq
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal \
-            --default-toolchain stable --target x86_64-pc-windows-gnu
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Compiler
         run: |
           cargo build --locked --release -p tmo-app --target x86_64-pc-windows-gnu
+          python3 scripts/check-exe.py target/x86_64-pc-windows-gnu/release/tarkov-raidbook.exe
       - name: Publier la release
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}

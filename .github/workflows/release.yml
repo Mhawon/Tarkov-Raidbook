@@ -27,12 +27,15 @@ jobs:
       - name: Outils
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
-          rustup default stable
+          # Version, cible et composants : rust-toolchain.toml.
+          rustup toolchain install
+          rustc --version
       - name: Tests
         run: cargo test --locked
       - name: Compiler
         run: cargo build --locked --release -p tmo-app --target x86_64-pc-windows-gnu
+      - name: Vérifier que le .exe se lancera
+        run: python3 scripts/check-exe.py target/x86_64-pc-windows-gnu/release/tarkov-raidbook.exe
       - name: Publier
         env:
           GH_TOKEN: ${{ github.token }}

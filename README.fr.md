@@ -87,7 +87,7 @@ L'outil cherche une nouvelle version dans les releases du dépôt GitHub public,
 scripts/build.sh
 ```
 
-Contrôles, tests, `.exe` Windows dans `dist/`, puis nettoyage (`--keep` pour garder `target/` et recompiler vite). Il faut Rust stable, la cible `x86_64-pc-windows-gnu` et mingw-w64.
+Contrôles, tests, `.exe` Windows dans `dist/`, puis nettoyage (`--keep` pour garder `target/` et recompiler vite). Il faut rustup, qui installe la version de Rust fixée dans `rust-toolchain.toml`, Python 3 et mingw-w64.
 
 ## Crédits et licence
 
