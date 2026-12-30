@@ -16,7 +16,8 @@ use crate::theme::{self, BLACK, BONE, BRIGHT, CYAN, EDGE, GOLD, GREEN, MUTED, RE
 use crate::tiles::{Image, Tiles};
 
 /// Photo de la carte, sur le wiki ; chargée à l'affichage, jamais embarquée.
-fn photo_url(map: &str) -> Option<String> {
+/// Une seule taille partout : Fandom en refuse certaines, au hasard des images.
+pub fn photo_url(map: &str) -> Option<String> {
     // Le nom peut porter une variante : « night-factory », « ground-zero-21 ».
     let path = match map {
         m if m.contains("factory") => "f/f1/Factory_Showcase_1.png",

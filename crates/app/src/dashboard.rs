@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Frame, Margin, Pos2, RichText, Sense, Stroke, Vec2, ViewportId,
+    self, Color32, FontId, Frame, Margin, Pos2, RichText, Sense, Stroke, Vec2, ViewportId,
     text::LayoutJob,
 };
 use tmo_core::{Dataset, Lang, Profile, Quest, QuestView, Rect, Rules, Status, now, whole};
@@ -21,17 +21,18 @@ use crate::raid_sheet::photo_of;
 use crate::report;
 use crate::settings::Settings;
 use crate::state::{Page, Shared, TrackerStatus};
+use crate::strip::{Pick, map_name};
 use crate::text::{tr, trader_name};
 use crate::theme::{self, BONE, BRIGHT};
 use crate::tiles::Tiles;
 use crate::tree::Graph;
-use crate::widgets::{cross, paint_padlock, roman};
+use crate::widgets::{cross, paint_padlock};
 
 pub const TITLE: &str = "Tarkov Raidbook";
 
 /// Quêtes de la liste.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum List {
+pub(crate) enum List {
     Taken,
     Available,
     Locked,
@@ -40,7 +41,7 @@ enum List {
 }
 
 impl List {
-    fn holds(self, status: Status) -> bool {
+    pub(crate) fn holds(self, status: Status) -> bool {
         match self {
             Self::Taken => status == Status::Taken,
             Self::Available => matches!(status, Status::Available | Status::Unsure),
@@ -109,7 +110,10 @@ pub struct Dashboard {
     list: Option<List>,
     /// Type de quêtes choisi ; aucun : toutes.
     goal: Option<Goal>,
-    trader: Option<String>,
+    /// Marchand ou carte dont la liste montre les quêtes.
+    pub(crate) pick: Pick,
+    /// Cartes à la place des marchands dans le bandeau.
+    pub(crate) by_map: bool,
     search: String,
     pub(crate) selected: Option<String>,
     /// Chapitres de l'histoire à la place des quêtes, et celui qui est choisi.
@@ -153,7 +157,8 @@ impl Dashboard {
             tiles,
             list: None,
             goal: None,
-            trader: None,
+            pick: Pick::All,
+            by_map: false,
             search: String::new(),
             selected: None,
             story: false,
@@ -343,10 +348,10 @@ impl Dashboard {
         let column = Frame::new()
             .fill(theme::veil())
             .inner_margin(Margin::symmetric(14, 10));
-        egui::Panel::top("traders")
+        egui::Panel::top("strip")
             .frame(column)
             .resizable(false)
-            .show(ui, |ui| self.traders(ui, &view, &all));
+            .show(ui, |ui| self.strip(ui, &view, &all));
         let column = Frame::new()
             .fill(theme::veil())
             .inner_margin(Margin::same(14));
@@ -368,150 +373,20 @@ impl Dashboard {
         }
     }
 
-    /// Marchands en bandeau, comme dans le jeu : portrait, niveau, réputation, quêtes prises.
-    fn traders(&mut self, ui: &mut egui::Ui, view: &View, all: &[(&Quest, Status)]) {
-        const GAP: f32 = 8.0;
-        let mut traders: Vec<&str> = all.iter().map(|(q, _)| q.trader.as_str()).collect();
-        traders.sort_unstable();
-        traders.dedup();
-        // Même ordre que dans le jeu quand les données le donnent.
-        traders.sort_by_key(|id| data_rank(view.data, id));
-        let count = traders.len() as f32 + 2.0;
-        let side = ((ui.available_width() + GAP) / count - GAP).floor();
-        let side = side.clamp(68.0, 100.0);
-        let area = egui::ScrollArea::horizontal().auto_shrink([false, true]);
-        area.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                for id in std::iter::once(None).chain(traders.into_iter().map(Some)) {
-                    self.trader(ui, view, all, id, side);
-                    if id.is_none() {
-                        self.story_tab(ui, view, side, NAME);
-                    }
-                }
-            });
-        });
-    }
-
-    /// Cadre d'un marchand ; `None` : tous.
-    fn trader(
-        &mut self,
-        ui: &mut egui::Ui,
-        view: &View,
-        all: &[(&Quest, Status)],
-        id: Option<&str>,
-        side: f32,
-    ) {
-        let lang = view.settings.lang;
-        let size = Vec2::new(side, side + NAME);
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        if !ui.is_rect_visible(rect) {
-            return;
-        }
-        let chosen = !self.story && self.trader.as_deref() == id;
-        let bright = chosen || response.hovered();
-        let count = |list: List| {
-            let mine = all
-                .iter()
-                .filter(|(q, _)| id.is_none_or(|id| q.trader == id));
-            mine.filter(|(_, status)| list.holds(*status)).count()
-        };
-        let (taken, open) = (count(List::Taken), count(List::Available));
-        let (picture, label) = rect.split_top_bottom_at_y(rect.top() + side);
-        let painter = ui.painter();
-        let fill = if chosen { theme::CHOSEN } else { theme::PANEL };
-        painter.rect_filled(rect, 0.0, fill);
-        let name = match id {
-            Some(id) => {
-                paint_trader(painter, picture.shrink(1.0), &mut self.tiles, id);
-                if !bright {
-                    let veil = Color32::from_black_alpha(if taken > 0 { 30 } else { 95 });
-                    painter.rect_filled(picture.shrink(1.0), 0.0, veil);
-                }
-                // Niveau et réputation sur le bas du portrait, comme dans le jeu.
-                let band = picture.with_min_y(picture.bottom() - 22.0);
-                painter.rect_filled(band.shrink2(Vec2::new(1.0, 0.0)), 0.0, theme::glass());
-                let record = view.profile.trader(id);
-                if view.data.game.trader(id).is_some_and(|t| t.highest() > 1) {
-                    let at = egui::Rect::from_min_size(band.min, Vec2::new(24.0, 22.0));
-                    painter.rect_filled(at, 0.0, theme::EDGE);
-                    let (middle, level) = (Align2::CENTER_CENTER, roman(record.level));
-                    painter.text(at.center(), middle, level, theme::heavy(15.0), BRIGHT);
-                }
-                let at = band.right_center() - Vec2::new(5.0, 0.0);
-                let color = if record.reputation < 0.0 {
-                    theme::RED
-                } else {
-                    BONE
-                };
-                let reputation = signed(lang, record.reputation);
-                let font = theme::heavy(12.5);
-                painter.text(at, Align2::RIGHT_CENTER, reputation, font, color);
-                trader_name(lang, id)
-            }
-            None => {
-                let at = picture.center();
-                let total = taken.to_string();
-                let up = at - Vec2::new(0.0, 8.0);
-                painter.text(up, Align2::CENTER_CENTER, total, theme::heavy(30.0), BRIGHT);
-                let text = tr(lang, "en cours", "in progress");
-                let down = at + Vec2::new(0.0, 18.0);
-                let font = FontId::proportional(12.5);
-                painter.text(down, Align2::CENTER_CENTER, text, font, GREY);
-                tr(lang, "Tous", "All")
-            }
-        };
-        let ink = if bright { BRIGHT } else { BONE };
-        let galley = painter.layout_no_wrap(name.to_owned(), FontId::proportional(13.0), ink);
-        let offset = ((label.width() - galley.size().x) / 2.0).max(4.0);
-        let at = Pos2::new(label.left() + offset, label.top() + 1.0);
-        line(painter, at, name, 13.0, ink, label.width() - 8.0);
-        let edge = match (chosen, response.hovered()) {
-            (true, _) => BRIGHT,
-            (_, true) => GREY,
-            _ => theme::EDGE,
-        };
-        let inside = egui::StrokeKind::Inside;
-        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, edge), inside);
-        if chosen {
-            theme::fold(painter, rect, 11.0);
-        }
-        if taken > 0 && id.is_some() {
-            let text = taken.to_string();
-            let galley = painter.layout_no_wrap(text, theme::heavy(13.5), theme::BLACK);
-            let size = Vec2::new((galley.size().x + 9.0).max(20.0), 18.0);
-            let badge = egui::Rect::from_min_size(rect.min, size);
-            painter.rect_filled(badge, 0.0, BONE);
-            let at = badge.center() - galley.size() / 2.0;
-            painter.galley(at, galley, theme::BLACK);
-        }
-        let quests = match lang {
-            Lang::Fr => {
-                let s = if taken > 1 { "s" } else { "" };
-                format!("{taken} prise{s}, {open} à prendre")
-            }
-            Lang::En => format!("{taken} taken, {open} available"),
-        };
-        let response = response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(format!("{name}\n{quests}"));
-        if response.clicked() {
-            self.trader = id.map(str::to_owned);
-            self.story = false;
-        }
-    }
-
     fn list(&mut self, ui: &mut egui::Ui, view: &View, all: &[(&Quest, Status)]) {
         let lang = view.settings.lang;
         let ctx = ui.ctx().clone();
         self.card(&ctx, view).raid_bar(ui, view.data);
-        let trader = self.trader.as_deref();
         let mine: Vec<_> = all
             .iter()
-            .filter(|(q, _)| trader.is_none_or(|t| q.trader == t))
+            .filter(|(q, _)| self.pick.holds(view.data, q))
             .collect();
         let mut list = self.list.unwrap_or(List::All);
-        let title = trader.map_or(tr(lang, "Quêtes", "Quests"), |id| trader_name(lang, id));
+        let title = match &self.pick {
+            Pick::All => tr(lang, "Quêtes", "Quests"),
+            Pick::Trader(id) => trader_name(lang, id),
+            Pick::Map(key) => map_name(view.data, key),
+        };
         ui.label(theme::title(title, 22.0));
         ui.add_space(4.0);
         let kinds = [
@@ -741,12 +616,6 @@ impl Dashboard {
     }
 }
 
-/// Place d'un marchand dans les données ; les inconnus à la fin.
-fn data_rank(data: &Dataset, id: &str) -> usize {
-    let mut traders = data.game.traders.iter();
-    traders.position(|t| t.id == id).unwrap_or(usize::MAX)
-}
-
 fn map_names<'d>(data: &'d Dataset, quest: &Quest) -> Vec<&'d str> {
     let on = |id: &str| quest.objectives.iter().any(|o| o.on_map(id));
     let maps = data.game.maps.iter().filter(|m| on(&m.id));
@@ -836,9 +705,6 @@ pub fn signed(lang: Lang, amount: f64) -> String {
         Lang::En => text,
     }
 }
-
-/// Hauteur du nom sous le portrait d'un marchand.
-const NAME: f32 = 20.0;
 
 /// Largeur de la liste, à gauche.
 pub const LIST_WIDTH: std::ops::RangeInclusive<f32> = 220.0..=560.0;

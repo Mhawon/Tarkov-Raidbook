@@ -11,7 +11,7 @@ L'outil ne touche pas au jeu : ni lecture mémoire, ni injection. Il lit l'écra
 ## Ce qu'il fait
 
 - **Carte** : toutes les cartes de tarkov.dev, par étage, en plan ou en satellite. Extractions, transits, boss, portes à clé, caches et objectifs de quête, à filtrer. Elle s'ouvre sur le bon lieu quand une partie se charge.
-- **Quêtes** : par marchand, avec objectifs, images de repérage, objets à emmener, récompenses et arbre des prérequis.
+- **Quêtes** : par marchand ou par carte, avec objectifs, images de repérage, objets à emmener, récompenses et arbre des prérequis.
 - **Histoire** : les chapitres et leurs étapes, relevés à l'écran en ouvrant chaque chapitre dans le jeu, avec le guide du wiki.
 - **Suivi automatique** : les quêtes prises, rendues ou échouées sont reprises des journaux du jeu, et les étapes terminées de ses notifications à l'écran. Ce qui demandait une extraction est validé ou non d'après l'écran de fin de partie.
 - **Extractions de la partie** : la liste affichée par le jeu est lue à l'écran, et seules celles-là restent sur la carte.

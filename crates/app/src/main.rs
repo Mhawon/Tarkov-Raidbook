@@ -39,6 +39,7 @@ mod setup_check;
 mod state;
 mod store;
 mod story;
+mod strip;
 mod text;
 mod theme;
 mod tiles;

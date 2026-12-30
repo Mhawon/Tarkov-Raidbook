@@ -17,6 +17,7 @@ use crate::quest_card::{
     quest_state,
 };
 use crate::state::{Focus, Wiki};
+use crate::strip::{Pick, family};
 use crate::text::{tr, trader_name};
 use crate::theme::{self, BONE, BRIGHT, CYAN, EDGE, GOLD, GREEN, MUTED, RED};
 use crate::tiles::{Image, sheets};
@@ -233,6 +234,12 @@ impl Dashboard {
             objectives.any(|(o, _)| o.places.iter().any(|p| p.map == map.id))
         };
         let find = |all| maps.iter().find(|m| on(m, all)).copied();
+        // Liste d'une carte : le dossier s'ouvre sur elle.
+        if let Pick::Map(key) = &self.pick
+            && let Some(map) = maps.iter().find(|m| family(&m.normalized_name) == key)
+        {
+            return Some(map);
+        }
         find(false).or_else(|| find(true)).or(maps.first().copied())
     }
 

@@ -203,7 +203,7 @@ impl Dashboard {
         }
     }
 
-    /// Case « Histoire » du bandeau des marchands.
+    /// Case « Histoire » du bandeau, toujours affichée.
     pub(crate) fn story_tab(&mut self, ui: &mut egui::Ui, view: &View, side: f32, name: f32) {
         let lang = view.settings.lang;
         let size = Vec2::new(side, side + name);
