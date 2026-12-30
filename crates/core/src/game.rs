@@ -559,6 +559,9 @@ impl GameData {
             texts,
             map_names: named.collect(),
             ways: items(&maps["data"]["maps"]).flat_map(ways_out).collect(),
+            haunts: items(&maps["data"]["maps"])
+                .flat_map(|m| haunts(m, texts))
+                .collect(),
             factions: factions.collect(),
             mobs,
             containers: &maps["data"]["lootContainers"],
@@ -582,6 +585,8 @@ struct Parser<'a> {
     /// Identifiant, famille et nom anglais de chaque carte.
     map_names: Vec<(String, String, String)>,
     ways: Vec<WayOut>,
+    /// Nom d'un boss, d'un garde ou d'un groupe (Raiders, Renégats), et carte où il vient.
+    haunts: Vec<(String, String)>,
     /// Nom interne, camp et position des extractions dont le camp est connu.
     factions: Vec<(&'a str, &'a str, Pos)>,
     mobs: &'a Value,
@@ -923,6 +928,7 @@ impl Parser<'_> {
         };
         complete(&mut quest);
         bind_to_raid(&mut quest.objectives);
+        self.follow_the_quest(v, &mut quest.objectives);
         Some(quest)
     }
 
@@ -994,6 +1000,9 @@ impl Parser<'_> {
             .collect();
         let mut maps: Vec<String> = items(&v["maps"]).filter_map(text).collect();
         self.drop_strays(v["description"].as_str()?, &mut places, &mut maps);
+        if maps.is_empty() && places.is_empty() {
+            maps = self.maps_implied(v, &kind);
+        }
         if kind == "extract" && places.is_empty() {
             places = self.exits_asked(v, &maps);
         }
@@ -1008,6 +1017,67 @@ impl Parser<'_> {
             places,
             same_raid: one_raid(self.texts.english(v["description"].as_str()?)),
         })
+    }
+
+    /// Cartes d'un objectif qui n'en donne aucune, quand elles ne font pas de doute : celle que
+    /// nomme son texte (« … on Customs »), sinon celles où viennent toutes ses cibles.
+    fn maps_implied(&self, v: &Value, kind: &str) -> Vec<String> {
+        // Remis à un marchand : la carte nommée est celle d'où vient l'objet.
+        if kind.starts_with("give") {
+            return Vec::new();
+        }
+        let said = v["description"]
+            .as_str()
+            .and_then(|k| self.texts.english(k));
+        let named = |name: &str| {
+            let said = said.unwrap_or_default();
+            ["on ", "in ", "from "]
+                .iter()
+                .any(|link| has_word(said, &format!("{link}{name}")))
+        };
+        let families: BTreeSet<&str> = self
+            .map_names
+            .iter()
+            .filter(|(.., name)| named(name))
+            .map(|(_, family, _)| family.as_str())
+            .collect();
+        let maps = self.map_names.iter();
+        if !families.is_empty() {
+            let maps = maps.filter(|(_, family, _)| families.contains(family.as_str()));
+            return maps.map(|(id, ..)| id.clone()).collect();
+        }
+        let targets: Vec<_> = items(&v["targetNames"])
+            .filter_map(|t| Some(self.texts.mob(t.as_str()?)))
+            .collect();
+        let comes = |target: &String, map: Option<&String>| {
+            let mut haunts = self.haunts.iter();
+            haunts.any(|(name, at)| name == target && map.is_none_or(|map| map == at))
+        };
+        // Une cible inconnue (« Any », « AnyPmc ») se trouve partout.
+        if !targets.iter().all(|t| comes(t, None)) {
+            return Vec::new();
+        }
+        let maps = maps.filter(|(id, ..)| targets.iter().any(|t| comes(t, Some(id))));
+        maps.map(|(id, ..)| id.clone()).collect()
+    }
+
+    /// « Survive and extract from the location », « while completing the other objectives » : là où
+    /// se fait le reste de la quête.
+    fn follow_the_quest(&self, v: &Value, objectives: &mut [Objective]) {
+        let elsewhere = objectives.iter().filter(|o| !o.optional);
+        let maps: BTreeSet<String> = elsewhere.flat_map(|o| o.maps.iter().cloned()).collect();
+        let follows = items(&v["objectives"]).filter_map(|o| {
+            let said = self.texts.english(o["description"].as_str()?)?;
+            let follows = said.contains("from the location") || said.contains("other objectives");
+            follows.then(|| text(&o["id"])).flatten()
+        });
+        let follows: BTreeSet<String> = follows.collect();
+        for objective in objectives {
+            let free = objective.maps.is_empty() && objective.places.is_empty();
+            if free && follows.contains(&objective.id) {
+                objective.maps = maps.iter().cloned().collect();
+            }
+        }
     }
 
     /// Extraction ou transit précis demandé par un objectif ; rien si toute sortie convient.
@@ -1101,6 +1171,20 @@ fn ways_out(map: &Value) -> Vec<WayOut> {
     let transits = items(&map["transits"]);
     let transits = transits.filter_map(|v| way(v, &v["id"], Some(text(&v["map"])?)));
     extracts.chain(transits).collect()
+}
+
+/// Qui vient sur une carte, gardes compris, avec l'identifiant de la carte.
+fn haunts(map: &Value, texts: &Texts) -> Vec<(String, String)> {
+    let Some(id) = text(&map["id"]) else {
+        return Vec::new();
+    };
+    let groups = items(&map["bosses"]).filter(|v| v["spawnChance"].as_f64() > Some(0.0));
+    let mobs = groups.flat_map(|v| {
+        let escorts = items(&v["escorts"]).filter_map(|e| e["mob"].as_str());
+        v["mob"].as_str().into_iter().chain(escorts)
+    });
+    let mobs = mobs.filter(|mob| !is_ai_pmc(mob));
+    mobs.map(|mob| (texts.mob(mob), id.clone())).collect()
 }
 
 /// « (In one raid) » dans le texte de l'objectif.
@@ -1227,6 +1311,34 @@ mod tests {
         let en = br#"{"data":{"m1 Name":"Woods","q1 name":"Quest","k1 Name":"Key"}}"#;
         let texts = Texts::new(vec![fr, en]).unwrap();
         GameData::parse(MAPS.as_bytes(), TASKS.as_bytes(), &texts).unwrap()
+    }
+
+    #[test]
+    fn maps_are_implied() {
+        let maps = br#"{"data":{"mobs":{},"lootContainers":{},"maps":{
+            "l":{"id":"l","name":"l n","normalizedName":"the-lab","bosses":[{"mob":"PmcBot","spawnChance":0.5}]},
+            "d":{"id":"d","name":"d n","normalizedName":"the-lab-dark","bosses":[{"mob":"x","spawnChance":1,"escorts":[{"mob":"PmcBot"}]}]},
+            "c":{"id":"c","name":"c n","normalizedName":"customs","bosses":[{"mob":"PmcBot","spawnChance":0}]}}}}"#;
+        let tasks = br#"{"data":{"tasks":{"q":{"id":"q","name":"q","objectives":[
+            {"id":"1","type":"shoot","description":"kill","targetNames":["PmcBot"]},
+            {"id":"2","type":"shoot","description":"any","targetNames":["Any"]},
+            {"id":"3","type":"visit","description":"see"},
+            {"id":"4","type":"giveQuestItem","description":"give"},
+            {"id":"5","type":"shoot","description":"both","targetNames":["AnyPmc"]},
+            {"id":"6","type":"extract","description":"leave"}]}}}}"#;
+        let en = br#"{"data":{"PmcBot":"Raider","l n":"The Lab","d n":"The Lab (Dark)","c n":"Customs",
+            "see":"Locate the passage leading to The Lab on Customs","give":"Hand over the package from Customs",
+            "both":"Eliminate PMC operatives while completing the other objectives",
+            "leave":"Survive and extract from the location"}}"#;
+        let texts = Texts::new(vec![en]).unwrap();
+        let data = GameData::parse(maps, tasks, &texts).unwrap();
+        let maps = |i: usize| {
+            let mut maps = data.quests[0].objectives[i].maps.clone();
+            maps.sort();
+            maps.join(" ")
+        };
+        let maps: Vec<_> = (0..6).map(maps).collect();
+        assert_eq!(maps, ["d l", "", "c", "", "c d l", "c d l"]);
     }
 
     #[test]
