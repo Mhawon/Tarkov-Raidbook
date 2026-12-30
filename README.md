@@ -13,7 +13,7 @@ The tool does not touch the game: no memory reading, no injection. It reads the 
 - **Map**: every tarkov.dev map, floor by floor, drawn or satellite. Extracts, transits, bosses, locked doors, stashes and quest objectives, all filterable. It opens on the right location when a raid loads.
 - **Quests**: by trader, with objectives, location pictures, items to bring, rewards and the prerequisite tree.
 - **Story**: chapters and their steps, read from the screen as you open each chapter in the game, with the wiki guide.
-- **Automatic tracking**: quests you accept, hand in or fail are picked up from the game's logs.
+- **Automatic tracking**: quests you accept, hand in or fail are picked up from the game's logs, and completed steps from its on-screen notifications. What needed an extraction is completed or not from the end of raid screen.
 - **Extracts for this raid**: the list shown by the game is read from the screen, and only those stay on the map.
 - **Raid summary**: PMC or Scav is detected, and the game's end screens are read: outcome, kills, experience, statistics. Every raid goes into a history with your survival rate.
 - **Position**: press the game's own screenshot key to see where you are, which way you face and your trail.

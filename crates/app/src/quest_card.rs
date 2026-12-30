@@ -14,7 +14,7 @@ use tmo_core::{
 
 use crate::dashboard::signed;
 use crate::overlay::wake;
-use crate::report::Report;
+use crate::report::{Report, Settled, completed};
 use crate::settings::{Pending, Settings};
 use crate::state::{Focus, Page, Shared, Wiki};
 use crate::text::{tr, trader_name};
@@ -118,14 +118,19 @@ impl Card<'_> {
     fn raid_end(&self, ui: &mut egui::Ui, data: &Dataset) {
         let lang = self.lang();
         let pending = self.settings.pending(self.settings.mode);
-        let (raid, report) = {
+        let (raid, report, settled) = {
             let state = self.shared.lock();
-            let report = state.report.as_ref();
+            let report = state.report.as_ref().filter(|_| state.settled.is_none());
             let asks = |r: &Report| !r.is_empty(data, self.profile, pending);
-            (state.raid.is_some(), report.is_some_and(asks))
+            let raid = state.raid.is_some();
+            (raid, report.is_some_and(asks), state.settled.clone())
         };
         // Le tableau de bord montre déjà le rapport, qui pose la même question.
         let dashboard = self.ctx.viewport_id() == egui::ViewportId::ROOT;
+        let settled = settled.filter(|s| !s.hidden && s.mode == self.settings.mode);
+        if let Some(settled) = settled {
+            self.raid_settled(ui, &settled);
+        }
         if report && dashboard || pending.is_empty() && !report {
             return;
         }
@@ -170,6 +175,66 @@ impl Card<'_> {
                 }
             });
         });
+    }
+
+    /// L'issue a été lue et reportée : une ligne pour le dire, et de quoi corriger.
+    fn raid_settled(&self, ui: &mut egui::Ui, settled: &Settled) {
+        let lang = self.lang();
+        let quests = settled.quests.iter().filter(|id| {
+            let state = self.profile.state(id);
+            state == Some(QuestState::Done)
+        });
+        let steps = settled.steps.iter().filter(|id| {
+            let step = self.profile.objectives.get(*id);
+            step.is_some_and(|o| o.complete)
+        });
+        let count = quests.count() + steps.count();
+        theme::glass_frame().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let (text, color) = if settled.survived {
+                    (tr(lang, "Sortie réussie", "Extracted"), DONE)
+                } else {
+                    (tr(lang, "Pas de sortie", "Not extracted"), WAITING)
+                };
+                let text = format!("{text}\u{a0}: {}", completed(lang, count).to_lowercase());
+                ui.label(RichText::new(text).small().color(color));
+                self.correct_outcome(ui, settled);
+                if cross(ui).clicked() {
+                    if let Some(settled) = &mut self.shared.lock().settled {
+                        settled.hidden = true;
+                    }
+                    self.changed();
+                }
+            });
+        });
+    }
+
+    /// Bouton pour inverser l'issue déjà reportée.
+    pub fn correct_outcome(&self, ui: &mut egui::Ui, settled: &Settled) {
+        let lang = self.lang();
+        let (label, hint) = if settled.survived {
+            (
+                tr(lang, "Non, mort", "No, died"),
+                tr(
+                    lang,
+                    "Issue mal lue : ce qui demandait l'extraction sera à refaire",
+                    "Outcome misread: what needed the extraction will be to do again",
+                ),
+            )
+        } else {
+            (
+                tr(lang, "Non, extrait", "No, extracted"),
+                tr(
+                    lang,
+                    "Issue mal lue : valider ce qui demandait l'extraction",
+                    "Outcome misread: complete what needed the extraction",
+                ),
+            )
+        };
+        if ui.button(label).on_hover_text(hint).clicked() {
+            self.shared.correct_outcome(!settled.survived);
+            self.changed();
+        }
     }
 
     /// Les deux réponses à « Sortie réussie ? ».

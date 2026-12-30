@@ -57,6 +57,20 @@ pub struct Report {
     pub flipped: BTreeSet<String>,
 }
 
+/// Partie dont l'issue est connue : ce qui l'attendait est déjà reporté, et peut être corrigé.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Settled {
+    pub mode: GameMode,
+    pub survived: bool,
+    /// Ce qui attendait l'issue, acquis ou non.
+    pub steps: Vec<String>,
+    pub quests: Vec<String>,
+    /// Dit par le joueur : une lecture de l'écran n'y change plus rien.
+    pub by_hand: bool,
+    /// Le résumé a été fermé sur la carte.
+    pub hidden: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     /// Attendait la sortie.
@@ -83,11 +97,13 @@ impl Line<'_> {
 
 impl Report {
     /// Calculé à chaque image : la progression peut encore changer, depuis la carte ou les journaux.
+    /// Une fois l'issue reportée (`settled`), une ligne montre ce qui est dans le profil.
     pub fn lines<'a>(
         &self,
         data: &'a Dataset,
         profile: &Profile,
         pending: &Pending,
+        settled: Option<&Settled>,
     ) -> Vec<Line<'a>> {
         if self.side == Some(Side::Scav) {
             return Vec::new();
@@ -98,9 +114,12 @@ impl Report {
             .map(|m| m.id.as_str())
             .collect();
         let mut lines = Vec::new();
-        let mut add = |group, quest: &'a Quest, step: Option<&'a Objective>| {
+        let mut add = |group, quest: &'a Quest, step: Option<&'a Objective>, done: bool| {
             let id = step.map_or(&quest.id, |o| &o.id);
-            let on = (group != Group::Left) != self.flipped.contains(id);
+            let on = match settled {
+                Some(_) => done,
+                None => (group != Group::Left) != self.flipped.contains(id),
+            };
             lines.push(Line {
                 group,
                 quest,
@@ -110,11 +129,16 @@ impl Report {
         };
         let faction = profile.faction.as_deref();
         for quest in data.game.quests.iter().filter(|q| q.suits(faction)) {
-            if profile.quests.get(&quest.id).map(|q| q.state) != Some(QuestState::Taken) {
+            let state = profile.quests.get(&quest.id).map(|q| q.state);
+            if settled.is_some_and(|s| s.quests.contains(&quest.id)) {
+                add(Group::Waiting, quest, None, state == Some(QuestState::Done));
                 continue;
             }
-            if pending.quests.contains(&quest.id) {
-                add(Group::Waiting, quest, None);
+            if state != Some(QuestState::Taken) {
+                continue;
+            }
+            if settled.is_none() && pending.quests.contains(&quest.id) {
+                add(Group::Waiting, quest, None, false);
                 continue;
             }
             let here = |o: &Objective| maps.iter().any(|m| o.on_map(m));
@@ -123,14 +147,18 @@ impl Report {
                 let done = profile.objectives.get(&step.id).is_some_and(|o| o.complete);
                 // « Survivre et s'extraire », sans carte précisée.
                 let exit = visited && step.kind == "extract" && step.maps.is_empty();
-                if done {
+                // Décochée après coup, elle reste là pour pouvoir être remise.
+                let touched = settled.is_some() && self.flipped.contains(&step.id);
+                if settled.is_some_and(|s| s.steps.contains(&step.id)) {
+                    add(Group::Waiting, quest, Some(step), done);
+                } else if done {
                     if !self.start.objectives.contains(&step.id) {
-                        add(Group::Gained, quest, Some(step));
+                        add(Group::Gained, quest, Some(step), true);
                     }
-                } else if pending.objectives.contains(&step.id) {
-                    add(Group::Waiting, quest, Some(step));
-                } else if here(step) || exit {
-                    add(Group::Left, quest, Some(step));
+                } else if settled.is_none() && pending.objectives.contains(&step.id) {
+                    add(Group::Waiting, quest, Some(step), false);
+                } else if here(step) || exit || touched {
+                    add(Group::Left, quest, Some(step), false);
                 }
             }
         }
@@ -149,7 +177,7 @@ impl Report {
 
     /// Rien à confirmer : le rapport ne pose aucune question.
     pub fn is_empty(&self, data: &Dataset, profile: &Profile, pending: &Pending) -> bool {
-        self.lines(data, profile, pending).is_empty()
+        self.lines(data, profile, pending, None).is_empty()
     }
 }
 
@@ -187,8 +215,13 @@ pub fn show(
 ) {
     let lang = card.settings.lang;
     let pending = card.settings.pending(report.start.mode);
-    let lines = report.lines(data, card.profile, pending);
-    let changes = report.changes(data, card.profile);
+    let settled = shared.lock().settled.clone();
+    let settled = settled.filter(|s| s.mode == report.start.mode);
+    let settled = settled.as_ref();
+    let lines = report.lines(data, card.profile, pending, settled);
+    let mut changes = report.changes(data, card.profile);
+    // Déjà dans les lignes, avec leur case.
+    changes.retain(|(q, _)| settled.is_none_or(|s| !s.quests.contains(&q.id)));
     let fallback = Arc::new(Raid {
         at: report.start.date,
         maps: report.start.maps.clone(),
@@ -197,7 +230,8 @@ pub fn show(
     });
     let raid = shared.lock().ended_raid().cloned().unwrap_or(fallback);
     ui.spacing_mut().item_spacing.y = 4.0;
-    let ask = !lines.is_empty() || !pending.is_empty() && raid.side != Some(Side::Scav);
+    let scav = raid.side == Some(Side::Scav);
+    let ask = settled.is_none() && (!lines.is_empty() || !pending.is_empty() && !scav);
     let height = (ui.available_height() - BAR).max(120.0);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -222,7 +256,7 @@ pub fn show(
                         ui.vertical(|ui| {
                             ui.set_width(side);
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            progress(ui, shared, card, tiles, &changes, &lines);
+                            progress(ui, shared, card, tiles, &changes, &lines, settled);
                         });
                         ui.vertical(|ui| {
                             ui.set_width(side);
@@ -231,15 +265,24 @@ pub fn show(
                         });
                     });
                 } else {
-                    progress(ui, shared, card, tiles, &changes, &lines);
+                    progress(ui, shared, card, tiles, &changes, &lines, settled);
                     // À part : le tableau colle ses lignes.
                     ui.vertical(|ui| raid_sheet::kills(ui, lang, &raid));
                 }
                 raid_sheet::stats(ui, lang, &raid);
             });
         });
-    let ticked = lines.iter().filter(|l| l.on && l.group != Group::Gained);
-    answers(ui, shared, card, ask, ticked.count());
+    // Avant l'issue, ce qu'elle validera ; après, tout ce que la partie a donné.
+    let mut ticked = lines.iter().filter(|l| l.on).collect::<Vec<_>>();
+    ticked.retain(|l| settled.is_some() || l.group != Group::Gained);
+    answers(
+        ui,
+        shared,
+        card,
+        ask,
+        settled.filter(|_| !scav),
+        ticked.len(),
+    );
 }
 
 /// Marge des côtés, et hauteur de la barre de réponse.
@@ -261,13 +304,20 @@ fn side_choice(ui: &mut egui::Ui, shared: &Shared, raid: &Raid, area: egui::Rect
     if side != raid.side
         && let Some(side) = side
     {
-        shared.lock().correct_side(side);
+        shared.correct_side(side);
         wake(ui.ctx());
     }
 }
 
 /// Barre du bas, toujours visible : la réponse, et ce qu'elle reportera.
-fn answers(ui: &mut egui::Ui, shared: &Shared, card: &Card, ask: bool, ticked: usize) {
+fn answers(
+    ui: &mut egui::Ui,
+    shared: &Shared,
+    card: &Card,
+    ask: bool,
+    settled: Option<&Settled>,
+    ticked: usize,
+) {
     let lang = card.settings.lang;
     let rect = ui.available_rect_before_wrap();
     ui.painter().rect_filled(rect, 0.0, theme::glass());
@@ -296,20 +346,41 @@ fn answers(ui: &mut egui::Ui, shared: &Shared, card: &Card, ask: bool, ticked: u
             (1, Lang::En) => "1 step ticked".to_owned(),
             (n, Lang::En) => format!("{n} steps ticked"),
         };
-        let color = if ticked > 0 {
-            theme::GREEN
-        } else {
-            theme::MUTED
-        };
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
-        });
+        count(&mut ui, text, ticked > 0);
     } else {
         close |= ui.add(primary(tr(lang, "Fermer", "Close"))).clicked();
+        if let Some(settled) = settled {
+            card.correct_outcome(&mut ui, settled);
+            count(&mut ui, completed(lang, ticked), ticked > 0);
+        }
     }
     if close {
-        shared.lock().report = None;
+        let mut state = shared.lock();
+        state.report = None;
+        if let Some(settled) = &mut state.settled {
+            settled.hidden = true;
+        }
+        drop(state);
         wake(ui.ctx());
+    }
+}
+
+/// À droite de la barre.
+fn count(ui: &mut egui::Ui, text: String, any: bool) {
+    let color = if any { theme::GREEN } else { theme::MUTED };
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+    });
+}
+
+pub fn completed(lang: Lang, count: usize) -> String {
+    match (count, lang) {
+        (0, Lang::Fr) => "Aucune étape validée".to_owned(),
+        (1, Lang::Fr) => "1 étape validée".to_owned(),
+        (n, Lang::Fr) => format!("{n} étapes validées"),
+        (0, Lang::En) => "No step completed".to_owned(),
+        (1, Lang::En) => "1 step completed".to_owned(),
+        (n, Lang::En) => format!("{n} steps completed"),
     }
 }
 
@@ -321,6 +392,7 @@ fn progress(
     tiles: &mut Tiles,
     changes: &[(&Quest, QuestState)],
     lines: &[Line],
+    settled: Option<&Settled>,
 ) {
     let lang = card.settings.lang;
     if !changes.is_empty() {
@@ -329,11 +401,19 @@ fn progress(
             quest_card(ui, tiles, quest, Some(*state), lang, |_| {});
         }
     }
-    let waiting = tr(
-        lang,
-        "En attente de l'extraction",
-        "Waiting for the extraction",
-    );
+    let waiting = match settled.map(|s| s.survived) {
+        None => tr(
+            lang,
+            "En attente de l'extraction",
+            "Waiting for the extraction",
+        ),
+        Some(true) => tr(
+            lang,
+            "Validé par l'extraction",
+            "Completed by the extraction",
+        ),
+        Some(false) => tr(lang, "Sans extraction", "Without extracting"),
+    };
     let gained = tr(
         lang,
         "Validé pendant la partie",
@@ -361,7 +441,7 @@ fn progress(
         for steps in mine.chunk_by(|a, b| a.quest.id == b.quest.id) {
             quest_card(ui, tiles, steps[0].quest, None, lang, |ui| {
                 for step in steps {
-                    step_line(ui, shared, card, step, lang);
+                    step_line(ui, shared, card, step, settled.is_some());
                 }
             });
         }
@@ -419,7 +499,9 @@ fn quest_card(
     ui.painter().rect_filled(bar, 0.0, quest_color(&quest.id));
 }
 
-fn step_line(ui: &mut egui::Ui, shared: &Shared, card: &Card, line: &Line, lang: Lang) {
+/// `written` : l'issue est déjà reportée, un clic change donc le profil tout de suite.
+fn step_line(ui: &mut egui::Ui, shared: &Shared, card: &Card, line: &Line, written: bool) {
+    let lang = card.settings.lang;
     // Place du compteur, à droite du texte.
     const COUNTER: f32 = 178.0;
     let back = ui.painter().add(egui::Shape::Noop);
@@ -466,10 +548,29 @@ fn step_line(ui: &mut egui::Ui, shared: &Shared, card: &Card, line: &Line, lang:
     }
     let edge = egui::Stroke::new(1.0, theme::EDGE.gamma_multiply(0.6));
     ui.painter().hline(rect.x_range(), rect.top(), edge);
-    if clicked && let Some(report) = &mut shared.lock().report {
-        let id = line.id();
-        if !report.flipped.remove(id) {
-            report.flipped.insert(id.to_owned());
-        }
+    if !clicked {
+        return;
     }
+    let id = line.id().to_owned();
+    if let Some(report) = &mut shared.lock().report
+        && (written || !report.flipped.remove(&id))
+    {
+        report.flipped.insert(id.clone());
+    }
+    if !written {
+        return;
+    }
+    // Choisie à la main, elle ne dépend plus de l'issue, même corrigée ensuite.
+    shared.lock().detach(&id);
+    if line.step.is_some() {
+        shared.set_objective(&id, !line.on);
+    } else {
+        let state = if line.on {
+            QuestState::Taken
+        } else {
+            QuestState::Done
+        };
+        shared.set_quests(vec![id], Some(state), Vec::new());
+    }
+    wake(ui.ctx());
 }

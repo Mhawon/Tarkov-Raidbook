@@ -117,14 +117,12 @@ impl App {
             current.close_after_raid = settings.close_after_raid;
             current.game_dir = settings.game_dir;
             current.track = settings.track;
-            current.auto_visit = settings.auto_visit;
             current.raid_report = settings.raid_report;
             current.follow = settings.follow;
             current.clean_shots = settings.clean_shots;
             current.read_exits = settings.read_exits;
             current.read_end = settings.read_end;
             current.read_hideout = settings.read_hideout;
-            current.read_steps = settings.read_steps;
             current.auto_quests = settings.auto_quests;
             current.check_updates = settings.check_updates;
             current.labels = settings.labels;
@@ -146,21 +144,31 @@ impl App {
         toggle(
             ui,
             &mut settings.auto_quests,
-            tr(lang, "Quêtes", "Quests"),
             tr(
                 lang,
-                "Reporter les quêtes prises, rendues ou échouées dans le jeu, d'après ses journaux.",
-                "Follow quests taken, completed or failed in the game, from its logs.",
+                "Suivi automatique des quêtes",
+                "Automatic quest tracking",
+            ),
+            tr(
+                lang,
+                "Quêtes prises, rendues ou échouées, étapes terminées et lieux visités, d'après les \
+                 journaux du jeu, ses notifications à l'écran et la position. En cas de doute, la \
+                 carte pose la question.",
+                "Quests taken, completed or failed, steps done and places visited, from the game's \
+                 logs, its on-screen notifications and the position. If in doubt, the map asks.",
             ),
         );
+        if settings.auto_quests {
+            self.trial(ui, lang, facts.trial);
+        }
         toggle(
             ui,
             &mut settings.raid_report,
-            tr(lang, "Rapport de fin de partie", "End of raid report"),
+            tr(lang, "Résumé de fin de partie", "End of raid summary"),
             tr(
                 lang,
-                "Afficher dans le tableau de bord ce qui a été fait, pour le valider ou non.",
-                "Show in the dashboard what was done, to complete it or not.",
+                "Afficher dans le tableau de bord ce qui a été fait, avec de quoi le corriger.",
+                "Show in the dashboard what was done, with a way to correct it.",
             ),
         );
         toggle(
@@ -170,9 +178,9 @@ impl App {
             tr(
                 lang,
                 "Lire à l'écran l'issue, les éliminations et les statistiques affichées par le jeu, \
-                 pour le résumé et l'historique des parties.",
-                "Read on screen the outcome, kills and statistics shown by the game, for the raid \
-                 summary and history.",
+                 pour valider ce qui attendait l'extraction, et pour l'historique des parties.",
+                "Read on screen the outcome, kills and statistics shown by the game, to \
+                 complete what was waiting for the extraction, and for the raid history.",
             ),
         );
         toggle(
@@ -200,19 +208,6 @@ impl App {
         );
         toggle(
             ui,
-            &mut settings.read_steps,
-            tr(lang, "Étapes terminées en jeu", "Steps done in the game"),
-            tr(
-                lang,
-                "Lire à l'écran, en bas à droite, les notifications « Objectif terminé », et \
-                 valider l'étape. En cas de doute entre plusieurs étapes, la carte pose la question.",
-                "Read the \"Objective completed\" notifications on screen, at the bottom right, and \
-                 complete the step. If several steps fit, the map asks which one.",
-            ),
-        );
-        self.trial(ui, lang, facts.trial);
-        toggle(
-            ui,
             &mut settings.track,
             tr(lang, "Position du joueur", "Player position"),
             tr(
@@ -224,18 +219,6 @@ impl App {
         if !settings.track {
             return;
         }
-        toggle(
-            ui,
-            &mut settings.auto_visit,
-            tr(lang, "Lieux à visiter", "Places to visit"),
-            tr(
-                lang,
-                "Valider l'objectif quand une capture est prise dans la zone. S'il faut aussi \
-                 s'extraire, il est validé en fin de partie, si la sortie est réussie.",
-                "Complete the objective when a screenshot is taken inside its zone. If extracting \
-                 is also required, it is completed at the end of the raid.",
-            ),
-        );
         toggle(
             ui,
             &mut settings.follow,

@@ -68,8 +68,6 @@ pub struct Settings {
     pub close_after_raid: bool,
     /// Montrer sa position à chaque capture d'écran du jeu.
     pub track: bool,
-    /// Valider alors les lieux à visiter où l'on se trouve.
-    pub auto_visit: bool,
     /// Proposer un rapport à la fin de chaque partie.
     pub raid_report: bool,
     /// Recentrer alors la carte sur soi.
@@ -82,9 +80,8 @@ pub struct Settings {
     pub read_end: bool,
     /// Lire les niveaux des constructions quand la planque est ouverte dans le jeu.
     pub read_hideout: bool,
-    /// Lire à l'écran, pendant la partie, les notifications d'étape terminée.
-    pub read_steps: bool,
-    /// Reporter dans le profil les quêtes prises, rendues ou échouées dans le jeu.
+    /// Suivi des quêtes : prises, rendues ou échouées d'après les journaux, étapes terminées
+    /// d'après les notifications du jeu, lieux à visiter d'après la position.
     pub auto_quests: bool,
     /// Chercher au lancement une nouvelle version de l'outil.
     pub check_updates: bool,
@@ -152,14 +149,12 @@ impl Default for Settings {
             open_on_raid: true,
             close_after_raid: false,
             track: true,
-            auto_visit: true,
             raid_report: true,
             follow: true,
             clean_shots: true,
             read_exits: true,
             read_end: true,
             read_hideout: true,
-            read_steps: false,
             auto_quests: true,
             check_updates: true,
             game_dir: String::new(),

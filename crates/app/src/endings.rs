@@ -103,6 +103,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         if changed && let Some(raid) = state.edit_ended() {
             raid.read(page);
             drop(state);
+            shared.settle_raid();
             repaint();
         }
     }

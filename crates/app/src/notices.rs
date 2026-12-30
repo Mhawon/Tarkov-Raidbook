@@ -1,6 +1,6 @@
 //! Étapes de quête terminées, lues dans les notifications du jeu, en bas à droite.
 //!
-//! Désactivé par défaut. Seulement en partie, et si le jeu est la fenêtre active. Le texte n'est
+//! Partie du suivi automatique des quêtes. Seulement en partie, et si le jeu est la fenêtre active. Le texte n'est
 //! lu que si l'icône jaune d'une notification est là : le reste du temps, un petit morceau d'écran
 //! est regardé chaque seconde, sans plus.
 
@@ -96,7 +96,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         }
         let data = {
             let state = shared.lock();
-            let on = state.settings.read_steps && state.raid.is_some();
+            let on = state.settings.auto_quests && state.raid.is_some();
             state.data.clone().filter(|_| on)
         };
         let Some(data) = data else {

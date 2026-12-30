@@ -19,7 +19,7 @@ use crate::journal::Past;
 use crate::market::Market;
 use crate::position::Fix;
 use crate::prices::Prices;
-use crate::report::{Outcome, Report, Start, outcome};
+use crate::report::{Group, Outcome, Report, Settled, Start, outcome};
 use crate::settings::{Pending, Settings};
 use crate::store;
 use crate::text::tr;
@@ -278,6 +278,8 @@ pub struct State {
     pub start: Option<Start>,
     /// Partie finie, à confirmer.
     pub report: Option<Report>,
+    /// Issue déjà reportée dans le profil, pour la dernière partie finie.
+    pub settled: Option<Settled>,
     /// Lecture de la page des marchands.
     pub session: Option<Session>,
     /// Prix de l'objet inspecté dans le jeu.
@@ -574,8 +576,30 @@ impl State {
         self.profiles.edit(ended.mode).edit_raid(ended.at)
     }
 
+    /// Issue de la partie finie, si elle suffit à reporter ce qui l'attendait sans rien demander.
+    fn sure_outcome(&self) -> Option<bool> {
+        let ended = self.ended.filter(|e| e.mode == self.settings.mode)?;
+        if self.raid.is_some() || self.importing[rank(ended.mode)] {
+            return None;
+        }
+        let raid = self.ended_raid()?;
+        // Camp inconnu et compte à rebours manqué : peut-être un Scav, au joueur de le dire.
+        if raid.side != Some(Side::Pmc) && (raid.side.is_some() || !self.countdown) {
+            return None;
+        }
+        raid.end?.survived()
+    }
+
+    /// L'issue de la partie ne décide plus de cette étape ou de cette quête.
+    pub fn detach(&mut self, id: &str) {
+        if let Some(settled) = &mut self.settled {
+            settled.steps.retain(|s| s != id);
+            settled.quests.retain(|q| q != id);
+        }
+    }
+
     /// Camp de la partie finie, corrigé à la main.
-    pub fn correct_side(&mut self, side: Side) {
+    fn correct_side(&mut self, side: Side) {
         if let Some(raid) = self.edit_ended() {
             raid.side = Some(side);
         }
@@ -595,6 +619,7 @@ impl State {
             .retain(|r| r.at != start.date);
         self.ended = None;
         self.report = None;
+        self.settled = None;
         self.start = Some(start);
         self.raid = Some(Instant::now());
     }
@@ -626,6 +651,7 @@ impl State {
         self.raid = Some(Instant::now());
         // Ce qui n'a pas été confirmé reste en attente.
         self.report = None;
+        self.settled = None;
         if self.start.is_none() {
             self.start = Some(Start::new(self.settings.mode, self.profile()));
         }
@@ -755,6 +781,7 @@ impl Shared {
             trail: Vec::new(),
             start: None,
             report: None,
+            settled: None,
             countdown: false,
             side: None,
             ended: None,
@@ -927,7 +954,7 @@ impl Shared {
             let mut state = self.lock();
             let mode = state.settings.mode;
             let other_mode = state.game_mode.is_some_and(|m| m != mode);
-            if !state.settings.auto_visit
+            if !state.settings.auto_quests
                 || state.raid.is_none()
                 // Un Scav n'avance pas les quêtes.
                 || state.side() == Some(Side::Scav)
@@ -1099,10 +1126,160 @@ impl Shared {
         }
     }
 
+    /// L'écran de fin vient d'être lu : reporte ce qui attendait l'issue, si elle est sûre. Une
+    /// lecture suivante peut corriger la première, jamais le joueur.
+    pub fn settle_raid(&self) {
+        let mut state = self.lock();
+        let Some(survived) = state.sure_outcome() else {
+            return;
+        };
+        if let Some(settled) = &mut state.settled {
+            if settled.by_hand || settled.survived == survived {
+                return;
+            }
+            settled.survived = survived;
+            drop(state);
+            self.write_settled();
+            return;
+        }
+        let mode = state.settings.mode;
+        let (Some(data), Some(raid)) = (state.data.clone(), state.ended_raid().cloned()) else {
+            return;
+        };
+        // Sans rapport à l'écran, le même calcul dit ce qui attendait.
+        let report = state.report.clone().or_else(|| {
+            let start = state.left.clone()?;
+            Some(Report {
+                start,
+                side: raid.side,
+                flipped: BTreeSet::new(),
+            })
+        });
+        let Some(report) = report else {
+            return;
+        };
+        let lines = report.lines(&data, state.profile(), state.settings.pending(mode), None);
+        let mut settled = Settled {
+            mode,
+            survived,
+            ..Settled::default()
+        };
+        let mut undone = Vec::new();
+        for line in &lines {
+            let id = line.id().to_owned();
+            match line.group {
+                Group::Gained if !line.on => undone.push(id),
+                Group::Waiting | Group::Left if line.on => match line.step {
+                    Some(_) => settled.steps.push(id),
+                    None => settled.quests.push(id),
+                },
+                _ => {}
+            }
+        }
+        *state.settings.pending_mut(mode) = Pending::default();
+        state.visits.clear();
+        state.settled = Some(settled);
+        if let Some(report) = &mut state.report {
+            report.flipped = undone.iter().cloned().collect();
+        }
+        drop(state);
+        for id in &undone {
+            self.set_objective(id, false);
+        }
+        self.write_settled();
+    }
+
+    /// Met le profil en accord avec l'issue : mort, seul ce qui est acquis sur place est gardé ; en
+    /// Scav, rien.
+    fn write_settled(&self) {
+        let mut state = self.lock();
+        let (Some(settled), Some(data)) = (state.settled.clone(), state.data.clone()) else {
+            return;
+        };
+        let mode = settled.mode;
+        if mode != state.settings.mode {
+            return;
+        }
+        let scav = state
+            .ended_raid()
+            .is_some_and(|r| r.side == Some(Side::Scav));
+        let immediate = |id: &str| {
+            let mut steps = data.game.quests.iter().flat_map(|q| &q.objectives);
+            steps.find(|o| o.id == id).is_some_and(Objective::immediate)
+        };
+        let profile = state.profiles.edit(mode);
+        let mut objectives = Vec::new();
+        for id in settled.steps {
+            let complete = !scav && (settled.survived || immediate(&id));
+            let known = profile.objectives.get(&id).is_some_and(|o| o.complete);
+            if known != complete {
+                profile.objectives.entry(id.clone()).or_default().complete = complete;
+                objectives.push((id, complete));
+            }
+        }
+        let done = !scav && settled.survived;
+        let mut quests = settled.quests;
+        quests.retain(|id| (profile.state(id) == Some(QuestState::Done)) != done);
+        // L'annulation rend aussi les objets et la réputation d'avant.
+        let undo = state.undo.as_ref().filter(|u| !done && u.mode == mode);
+        let undo = undo.is_some_and(|u| u.state == Some(QuestState::Done) && u.quests == quests);
+        drop(state);
+        if !objectives.is_empty() {
+            self.send(Command::Send {
+                mode,
+                objectives,
+                quests: Vec::new(),
+            });
+        }
+        if undo {
+            self.undo();
+        } else if !quests.is_empty() {
+            let state = if done {
+                QuestState::Done
+            } else {
+                QuestState::Taken
+            };
+            self.set_quests(quests, Some(state), Vec::new());
+        }
+    }
+
+    /// Le joueur corrige l'issue déjà reportée.
+    pub fn correct_outcome(&self, survived: bool) {
+        let mut state = self.lock();
+        let Some(settled) = &mut state.settled else {
+            return;
+        };
+        (settled.survived, settled.by_hand) = (survived, true);
+        if let Some(raid) = state.edit_ended() {
+            raid.end = Some(if survived { End::Survived } else { End::Killed });
+        }
+        // Les écrans de fin ne doivent plus la changer.
+        if let Some(ended) = &mut state.ended {
+            ended.until = None;
+        }
+        drop(state);
+        self.write_settled();
+    }
+
+    pub fn correct_side(&self, side: Side) {
+        self.lock().correct_side(side);
+        self.write_settled();
+        self.settle_raid();
+    }
+
     /// Réponse à « Sortie réussie ? », avec ou sans rapport.
     pub fn raid_over(&self, survived: bool) {
         let report = {
             let mut state = self.lock();
+            // Une lecture de l'écran n'y reviendra pas.
+            let mode = state.settings.mode;
+            state.settled = state.ended.filter(|e| e.mode == mode).map(|_| Settled {
+                mode,
+                survived,
+                by_hand: true,
+                hidden: true,
+                ..Settled::default()
+            });
             // Sans autre source, la réponse du joueur dit l'issue.
             if let Some(raid) = state.edit_ended()
                 && raid.side != Some(Side::Scav)
@@ -1131,7 +1308,7 @@ impl Shared {
         let (Some(report), Some(data)) = (state.report.take(), state.data.clone()) else {
             return;
         };
-        let lines = report.lines(&data, state.profile(), state.settings.pending(mode));
+        let lines = report.lines(&data, state.profile(), state.settings.pending(mode), None);
         let Outcome { quests, objectives } = outcome(&lines, survived);
         *state.settings.pending_mut(mode) = Pending::default();
         state.visits.clear();
@@ -1385,7 +1562,7 @@ mod tests {
             report.flipped = flip.iter().map(|id| id.to_string()).collect();
             let report = report.clone();
             let pending = state.settings.pending(MODE);
-            let lines = report.lines(&data, state.profile(), pending);
+            let lines = report.lines(&data, state.profile(), pending, None);
             let lines = lines.iter().map(|l| (l.id().to_owned(), l.group));
             let lines: Vec<_> = lines.collect();
             drop(state);
@@ -1470,6 +1647,114 @@ mod tests {
         let state = shared.lock();
         assert_eq!(state.ended_raid().unwrap().end, Some(End::Killed));
         assert!(state.report.is_none());
+    }
+
+    #[test]
+    fn a_known_outcome_asks_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, _commands) = shared(dir.path());
+        let maps = br#"{"data":{"maps":[{"id":"m","name":"m","normalizedName":"bois"}]}}"#;
+        // « a1 » est acquis sur place ; « b1 » demande de sortir ; « c » est validée d'un bloc.
+        let tasks = br#"{"data":{"tasks":[
+            {"id":"a","name":"a","trader":"t","objectives":[
+                {"id":"a1","description":"a1","type":"visit","maps":["m"]}]},
+            {"id":"b","name":"b","trader":"t","objectives":[
+                {"id":"b1","description":"b1","type":"visit","maps":["m"]},
+                {"id":"b2","description":"b2","type":"extract","maps":[]}]},
+            {"id":"c","name":"c","trader":"t","objectives":[]}]}}"#;
+        let texts = tmo_core::Texts::new(vec![br#"{"data":{}}"#]).unwrap();
+        let game = tmo_core::GameData::parse(maps, tasks, &texts).unwrap();
+        shared.lock().data = Some(Arc::new(Dataset {
+            configs: Vec::new(),
+            game,
+            mode: MODE,
+            stale: false,
+        }));
+        shared.lock().importing = [false; 2];
+        let ids = ["a", "b", "c"].map(str::to_owned);
+        shared.set_quests(ids.into(), Some(QuestState::Taken), Vec::new());
+        let play = |side: Option<Side>, end: Option<End>| {
+            let mut state = shared.lock();
+            state.profiles.edit(MODE).objectives.clear();
+            state
+                .profiles
+                .edit(MODE)
+                .set_quest("c", Some(QuestState::Taken), now());
+            state.raid = None;
+            state.new_raid();
+            state.raid_map = Some("bois".into());
+            state.start_raid();
+            // Deux parties de la même milliseconde seraient la même.
+            state.start.as_mut().unwrap().date += state.profile().raids.len() as u64 + 1;
+            state.set_side(side.map(|side| (Origin::Server, side)));
+            let pending = state.settings.pending_mut(MODE);
+            pending.objectives = ["a1", "b1"].map(str::to_owned).into();
+            pending.quests = ["c".to_owned()].into();
+            state.leave_raid();
+            state.edit_ended().unwrap().end = end;
+            drop(state);
+            shared.settle_raid();
+        };
+        let done = || {
+            let state = shared.lock();
+            let step = |id: &str| {
+                let record = state.profile().objectives.get(id);
+                record.is_some_and(|o| o.complete)
+            };
+            let quest = state.profile().state("c") == Some(QuestState::Done);
+            (step("a1"), step("b1"), quest)
+        };
+        let waits = || !shared.lock().settings.pending(MODE).is_empty();
+        let pmc = Some(Side::Pmc);
+        // Sorti : tout est acquis, et le rapport reste là, sans question.
+        play(pmc, Some(End::Survived));
+        assert_eq!(done(), (true, true, true));
+        assert!(!waits() && shared.lock().report.is_some());
+        // Corrigé à la main ; l'écran, relu, n'y revient pas.
+        shared.correct_outcome(false);
+        assert_eq!(done(), (true, false, false));
+        shared.lock().edit_ended().unwrap().end = Some(End::Survived);
+        shared.settle_raid();
+        assert_eq!(done(), (true, false, false));
+        shared.correct_outcome(true);
+        assert_eq!(done(), (true, true, true));
+        // Finalement un Scav, puis non.
+        shared.correct_side(Side::Scav);
+        assert_eq!(done(), (false, false, false));
+        shared.correct_side(Side::Pmc);
+        assert_eq!(done(), (true, true, true));
+        // Une étape décochée à la main ne revient pas avec l'issue.
+        shared.lock().detach("b1");
+        shared.set_objective("b1", false);
+        shared.correct_outcome(false);
+        shared.correct_outcome(true);
+        assert_eq!(done(), (true, false, true));
+        // Mort : seul ce qui est acquis sur place reste.
+        play(pmc, Some(End::Killed));
+        assert_eq!(done(), (true, false, false));
+        assert!(!waits());
+        // La seconde lecture corrige la première.
+        shared.lock().edit_ended().unwrap().end = Some(End::Survived);
+        shared.settle_raid();
+        assert_eq!(done(), (true, true, true));
+        // Rien de sûr : la question reste posée, et sa réponse est définitive.
+        play(pmc, None);
+        assert!(waits());
+        play(pmc, Some(End::RunThrough));
+        assert!(waits());
+        play(Some(Side::Scav), Some(End::Survived));
+        assert!(waits() && done() == (false, false, false));
+        play(None, Some(End::Survived));
+        assert!(waits() && done() == (false, false, false));
+        shared.raid_over(false);
+        shared.lock().edit_ended().unwrap().side = pmc;
+        shared.settle_raid();
+        assert!(!waits() && done() == (true, false, false));
+        // Sans rapport à l'écran, l'issue suffit aussi.
+        shared.lock().settings.raid_report = false;
+        play(pmc, Some(End::Survived));
+        assert!(shared.lock().report.is_none());
+        assert_eq!(done(), (true, true, true));
     }
 
     #[test]

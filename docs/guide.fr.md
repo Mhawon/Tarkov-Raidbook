@@ -138,7 +138,7 @@ Les journaux du jeu et tarkov.dev ne donnent pas l'avancement de l'histoire : il
 
 - Sur la carte, `Q` replie ou déplie les noms des quêtes ; un clic sur un nom ou un marqueur ouvre la fiche.
 - **C'est fait** : la quête est validée tout de suite, avec « Annuler », si rien ne dépend de l'extraction. Sinon elle attend la fin de la partie, même après un redémarrage.
-- **Sortie réussie ?** : une fois la partie finie, la même question est posée sur la carte et dans le tableau de bord. « Oui, extrait » valide ce qui attendait, « Non, mort » l'oublie. En attendant, « En attente de l'extraction » range les étapes sous leur quête ; un clic sur un nom ou une étape l'affiche sur la bonne carte.
+- **Fin de partie** : l'issue est lue sur l'écran de résultat du jeu. Survivant, ce qui attendait est validé ; mort, c'est à refaire. La carte l'annonce en une ligne, avec de quoi corriger. Si l'issue n'a pas pu être lue, ou si elle ne suffit pas, « Sortie réussie ? » est posée sur la carte et dans le tableau de bord. En attendant, « En attente de l'extraction » range les étapes sous leur quête ; un clic sur un nom ou une étape l'affiche sur la bonne carte.
 - Un point de quête montre l'objet à poser ou à trouver, sinon la clé ou l'arme demandée.
 - En haut à gauche, les objets à emmener pour les quêtes de la carte : clés, objets à poser, armes. La flèche à gauche les replie. Un « + » signale que d'autres objets conviennent.
 - Barre du haut : la carte, « Affichage », « Tableau de bord », « Verrouiller », ⟳, ⚙ et la croix. Quand la fenêtre est étroite, les libellés deviennent des symboles.
@@ -161,25 +161,30 @@ Sur la carte, la fiche d'une quête ne montre que les étapes de cette carte ; l
 
 ### Étapes terminées en jeu
 
-Désactivé par défaut : « Réglages », « Suivi automatique », « Étapes terminées en jeu ». Le bouton « Tester » mesure le temps d'une lecture sur ce PC.
+Un seul réglage, « Suivi automatique des quêtes », dans « Réglages », « Suivi automatique » : quêtes prises, rendues ou échouées, étapes terminées et lieux visités. Actif par défaut. Le bouton « Tester » mesure le temps d'une lecture sur ce PC.
 
 - Pendant une partie, la notification « Objectif secondaire terminé : … », en bas à droite du jeu, est lue et l'étape validée, ou mise en attente s'il faut encore s'extraire.
 - Le jeu donne le nom de la quête, pas l'étape. Si plusieurs peuvent convenir, une position récente (capture d'écran du jeu) les départage ; sinon, la carte demande laquelle est faite.
 - La carte ne doit pas recouvrir la notification.
 
-### Rapport de fin de partie
+### Résumé de fin de partie
 
-Quand les journaux du jeu annoncent la fin d'une partie, le tableau de bord affiche un résumé (voir plus bas), ce qui était en attente, ce qui a été validé pendant la partie, et ce qui restait à faire sur la carte. Cocher ou décocher, puis répondre à « Sortie réussie ? », dans la barre du bas :
+Quand les journaux du jeu annoncent la fin d'une partie, le tableau de bord affiche un résumé (voir plus bas), ce qui était en attente, ce qui a été validé pendant la partie, et ce qui restait à faire sur la carte. Dès que l'écran de résultat du jeu est lu, tout est validé ou non selon l'issue, sans rien demander :
+
+- Cocher ou décocher une étape la change aussitôt.
+- « Non, mort » ou « Non, extrait », dans la barre du bas, corrige une issue mal lue. Changer le camp, PMC ou Scav, en tient compte aussi.
+
+Si l'issue n'a pas été lue, cocher ce qui a été fait, puis répondre à « Sortie réussie ? » :
 
 - **Oui, extrait** : tout ce qui est coché est validé.
 - **Non, mort** : seul ce qui reste acquis sans s'extraire est validé, parmi ce qui est coché.
 - **Plus tard** : rien ne change, ce qui est en attente le reste.
 
-Si l'écran de résultat du jeu a été lu, l'issue est connue : « Valider » remplace la question, et « Corriger » la fait revenir. « Touriste » ne suffit pas à trancher, la question reste posée.
+La question reste aussi posée pour « Touriste », qui suffit à certaines étapes et pas à d'autres. Si l'issue est lue sans savoir si la partie était en PMC ou en Scav, il reste à cliquer sur « Valider ».
 
 Si le jeu se ferme en pleine partie, celle-ci est considérée comme finie. Si l'outil la croit encore en cours, « Partie terminée », dans « Réglages », « Application », ou sur la carte quand une étape attend, la clôt.
 
-Le rapport ne passe pas devant le jeu ; la carte, si elle est ouverte, pose la même question, avec « Détail » pour l'ouvrir. Réglable dans « Suivi automatique ».
+Le résumé ne passe pas devant le jeu ; la carte, si elle est ouverte, pose la même question, avec « Détail » pour l'ouvrir. Réglable dans « Suivi automatique ».
 
 ### Résumé et historique des parties
 
