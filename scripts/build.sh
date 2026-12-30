@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Livraison locale : contrôles, .exe Windows dans dist/, puis nettoyage.
-#   scripts/build.sh          tout, puis efface target/ (jusqu'à 20 Go)
-#   scripts/build.sh --keep   garde target/, pour recompiler vite pendant une mise au point
+#   scripts/build.sh           tout, puis efface target/ s'il dépasse 15 Go
+#   scripts/build.sh --keep    garde target/ quelle que soit sa taille
+#   scripts/build.sh --clean   efface target/ dans tous les cas
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-keep=
+# Gardé d'une livraison à l'autre, target/ évite de recompiler les bibliothèques.
+most=15 # Go
 case "${1:-}" in
   "") ;;
-  --keep) keep=1 ;;
-  *) sed -n '2,4s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  --keep) most= ;;
+  --clean) most=0 ;;
+  *) sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
 
 target=x86_64-pc-windows-gnu
@@ -31,7 +34,12 @@ if [ -f "$exe" ] && ! cmp -s "$built" "$exe"; then
 fi
 cp "$built" "$exe"
 
-[ -n "$keep" ] || cargo clean
+size=$(du -s --block-size=1M target | cut -f1)
+if [ -n "$most" ] && [ "$size" -ge $((most * 1024)) ]; then
+  cargo clean
+else
+  echo "target/ gardé : $size Mo"
+fi
 
 echo
 echo "Prêt : $exe ($version)"
