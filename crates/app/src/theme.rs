@@ -31,6 +31,7 @@ pub const CYAN: Color32 = Color32::from_rgb(95, 196, 219);
 pub const GOLD: Color32 = Color32::from_rgb(226, 182, 92);
 pub const GREEN: Color32 = Color32::from_rgb(143, 190, 110);
 pub const RED: Color32 = Color32::from_rgb(214, 98, 82);
+pub const VIOLET: Color32 = Color32::from_rgb(178, 142, 214);
 
 /// Colonnes et bandeaux des pages : l'image du fond se devine à travers.
 pub fn veil() -> Color32 {

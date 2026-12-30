@@ -243,7 +243,7 @@ pub fn show(
             side_choice(ui, shared, &raid, area);
             let frame = Frame::new().inner_margin(Margin::symmetric(MARGIN, 14));
             frame.show(ui, |ui| {
-                raid_sheet::timeline(ui, lang, &raid);
+                raid_sheet::timeline(ui, lang, data, &raid);
                 raid_sheet::missing(ui, lang, &raid);
                 let quests = !lines.is_empty() || !changes.is_empty();
                 let kills = raid.kills.as_ref().is_some_and(|k| !k.is_empty());
@@ -261,13 +261,13 @@ pub fn show(
                         ui.vertical(|ui| {
                             ui.set_width(side);
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            raid_sheet::kills(ui, lang, &raid);
+                            raid_sheet::kills(ui, shared, data, tiles, lang, &raid);
                         });
                     });
                 } else {
                     progress(ui, shared, card, tiles, &changes, &lines, settled);
                     // À part : le tableau colle ses lignes.
-                    ui.vertical(|ui| raid_sheet::kills(ui, lang, &raid));
+                    ui.vertical(|ui| raid_sheet::kills(ui, shared, data, tiles, lang, &raid));
                 }
                 raid_sheet::stats(ui, lang, &raid);
             });

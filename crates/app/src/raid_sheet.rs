@@ -4,13 +4,15 @@
 use eframe::egui::{
     self, Align2, Color32, Mesh, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Vec2,
 };
-use tmo_core::{Dataset, End, Kill, Lang, Raid, Side, StatGroup};
+use tmo_core::{Dataset, End, Gang, Kill, Lang, Raid, Rank, Side, StatGroup};
 
 use crate::dashboard::line;
-use crate::dossier::section;
+use crate::dossier::{portrait, section};
+use crate::overlay::wake;
 use crate::raids::{end_color, end_name, grouped, maps};
+use crate::state::Shared;
 use crate::text::tr;
-use crate::theme::{self, BLACK, BONE, BRIGHT, CYAN, EDGE, GOLD, GREEN, MUTED};
+use crate::theme::{self, BLACK, BONE, BRIGHT, CYAN, EDGE, GOLD, GREEN, MUTED, RED, VIOLET};
 use crate::tiles::{Image, Tiles};
 
 /// Photo de la carte, sur le wiki ; chargée à l'affichage, jamais embarquée.
@@ -297,40 +299,78 @@ pub fn hero(
     area
 }
 
-/// Qui a été éliminé, d'après le texte du jeu.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Foe {
-    Pmc,
-    Scav,
-    Other,
+/// Qui a été éliminé, avec ce que la carte de la partie permet d'en dire.
+#[derive(Clone, Copy)]
+struct Foe {
+    rank: Rank,
+    gang: Option<&'static Gang>,
 }
 
+/// Une couleur et un compte chacun, dans cet ordre.
+const RANKS: [Rank; 6] = [
+    Rank::Pmc,
+    Rank::Scav,
+    Rank::Boss,
+    Rank::Guard,
+    Rank::Special,
+    Rank::Unknown,
+];
+
 impl Foe {
-    const ALL: [Self; 3] = [Self::Pmc, Self::Scav, Self::Other];
-
-    fn of(kill: &Kill) -> Self {
-        match kill.faction.to_lowercase().as_str() {
-            "smp" | "pmc" | "bear" | "usec" => Self::Pmc,
-            "scav" | "savage" | "sniper" => Self::Scav,
-            _ => Self::Other,
-        }
+    fn all<'a>(data: &Dataset, raid: &'a Raid) -> Vec<(&'a Kill, Self)> {
+        let maps = data.game.maps.iter();
+        let maps: Vec<_> = maps
+            .filter(|m| raid.maps.contains(&m.normalized_name))
+            .collect();
+        let kills = raid.kills.iter().flatten();
+        let foe = |kill| {
+            let (rank, gang) = tmo_core::victim(kill, &maps);
+            (kill, Self { rank, gang })
+        };
+        kills.map(foe).collect()
     }
 
-    fn color(self) -> Color32 {
-        match self {
-            Self::Pmc => GOLD,
-            Self::Scav => BONE,
-            Self::Other => CYAN,
-        }
+    /// « Garde de Reshala », sinon ce que le jeu a écrit.
+    fn title(self, lang: Lang, kill: &Kill) -> String {
+        let title = self.gang.and_then(|g| g.title(lang));
+        title.unwrap_or_else(|| kill.faction.clone())
     }
+}
 
-    fn name(self, lang: Lang) -> &'static str {
-        match self {
-            Self::Pmc => "PMC",
-            Self::Scav => "Scavs",
-            Self::Other => tr(lang, "Autres", "Others"),
-        }
+fn rank_color(rank: Rank) -> Color32 {
+    match rank {
+        Rank::Pmc => GOLD,
+        Rank::Scav => BONE,
+        Rank::Boss => RED,
+        Rank::Guard => VIOLET,
+        Rank::Special => CYAN,
+        Rank::Unknown => MUTED,
     }
+}
+
+/// Nom du compte dans la légende ; un seul groupe spécial y est nommé.
+fn rank_name(lang: Lang, rank: Rank, foes: &[Foe]) -> String {
+    let one = foes.len() == 1;
+    let name = match rank {
+        Rank::Pmc => "PMC",
+        Rank::Scav if one => "Scav",
+        Rank::Scav => "Scavs",
+        Rank::Boss if one => "boss",
+        Rank::Boss => tr(lang, "boss", "bosses"),
+        Rank::Guard if one => tr(lang, "garde", "guard"),
+        Rank::Guard => tr(lang, "gardes", "guards"),
+        Rank::Special => {
+            let mut titles = foes.iter().filter_map(|f| f.gang?.title(lang));
+            let first = titles.next().unwrap_or_default();
+            if titles.all(|t| t == first) {
+                return first;
+            }
+            tr(lang, "autres groupes", "from other groups")
+        }
+        Rank::Unknown if one => tr(lang, "autre", "other"),
+        Rank::Unknown => tr(lang, "autres", "others"),
+    };
+    name.to_owned()
 }
 
 fn victim(lang: Lang, kill: &Kill) -> &str {
@@ -342,10 +382,10 @@ fn victim(lang: Lang, kill: &Kill) -> &str {
 }
 
 /// Du début à la fin de la partie : un trait par élimination, à sa minute.
-pub fn timeline(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
-    let kills = raid.kills.iter().flatten();
-    let placed = kills.filter_map(|k| Some((k, seconds(&k.time)?)));
-    let placed: Vec<_> = placed.filter(|(_, at)| *at <= raid.seconds).collect();
+pub fn timeline(ui: &mut egui::Ui, lang: Lang, data: &Dataset, raid: &Raid) {
+    let kills = Foe::all(data, raid).into_iter();
+    let placed = kills.filter_map(|(k, foe)| Some((k, seconds(&k.time)?, foe)));
+    let placed: Vec<_> = placed.filter(|(_, at, _)| *at <= raid.seconds).collect();
     if placed.is_empty() || raid.seconds == 0 {
         return;
     }
@@ -370,28 +410,30 @@ pub fn timeline(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
     let pointer = response.hover_pos();
     let near = pointer.and_then(|pointer| {
         let far = |at: u64| (x(at) - pointer.x).abs();
-        let all = placed.iter().filter(|(_, at)| far(*at) < 8.0);
+        let all = placed.iter().filter(|(_, at, _)| far(*at) < 8.0);
         all.min_by(|a, b| far(a.1).total_cmp(&far(b.1)))
     });
-    for (kill, at) in &placed {
-        let lit = near.is_some_and(|(k, _)| std::ptr::eq(*k, *kill));
+    for (kill, at, foe) in &placed {
+        let lit = near.is_some_and(|(k, ..)| std::ptr::eq(*k, *kill));
         let (width, up) = if lit { (5.0, 10.0) } else { (3.0, 6.0) };
         let middle = Pos2::new(x(*at), bar.center().y - up / 2.0);
         let mark = Rect::from_center_size(middle, Vec2::new(width, bar.height() + up));
-        painter.rect_filled(mark, 0.0, Foe::of(kill).color());
+        painter.rect_filled(mark, 0.0, rank_color(foe.rank));
     }
     let small = || egui::FontId::proportional(12.5);
     let under = bar.bottom() + 7.0;
     let mut left = rect.left();
-    for foe in Foe::ALL {
-        let count = placed.iter().filter(|(k, _)| Foe::of(k) == foe).count();
+    for rank in RANKS {
+        let foes = placed.iter().map(|(.., foe)| *foe);
+        let foes: Vec<_> = foes.filter(|foe| foe.rank == rank).collect();
+        let count = foes.len();
         if count == 0 {
             continue;
         }
         let square = Rect::from_min_size(Pos2::new(left, under + 4.0), Vec2::splat(8.0));
-        painter.rect_filled(square, 0.0, foe.color());
+        painter.rect_filled(square, 0.0, rank_color(rank));
         let at = Pos2::new(left + 14.0, under);
-        let text = format!("{count} {}", foe.name(lang));
+        let text = format!("{count} {}", rank_name(lang, rank, &foes));
         left = painter
             .text(at, Align2::LEFT_TOP, text, small(), MUTED)
             .right()
@@ -399,19 +441,27 @@ pub fn timeline(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
     }
     let at = Pos2::new(rect.right(), under);
     painter.text(at, Align2::RIGHT_TOP, clock(raid.seconds), small(), MUTED);
-    if let Some((kill, at)) = near {
+    if let Some((kill, at, foe)) = near {
         response.on_hover_ui_at_pointer(|ui| {
             ui.set_max_width(300.0);
             ui.label(theme::title(victim(lang, kill), 15.0));
-            let about = [clock(*at), kill.faction.clone(), kill.how.clone()];
+            let about = [clock(*at), foe.title(lang, kill), kill.how.clone()];
             let about: Vec<_> = about.into_iter().filter(|t| !t.is_empty()).collect();
             ui.label(RichText::new(about.join(", ")).color(MUTED));
         });
     }
 }
 
-/// Tableau des éliminations, comme celui du jeu.
-pub fn kills(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
+/// Tableau des éliminations, comme celui du jeu. Un clic sur un boss, un garde ou un groupe ouvre sa
+/// fiche.
+pub fn kills(
+    ui: &mut egui::Ui,
+    shared: &Shared,
+    data: &Dataset,
+    tiles: &mut Tiles,
+    lang: Lang,
+    raid: &Raid,
+) {
     const ROW: f32 = 30.0;
     let Some(kills) = raid.kills.as_ref().filter(|k| !k.is_empty()) else {
         return;
@@ -432,14 +482,20 @@ pub fn kills(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
     }
     ui.add_space(4.0);
     ui.spacing_mut().item_spacing.y = 0.0;
-    for (i, kill) in kills.iter().enumerate() {
+    for (i, (kill, foe)) in Foe::all(data, raid).into_iter().enumerate() {
         let size = Vec2::new(ui.available_width(), ROW);
-        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        let sheet = foe.gang.filter(|g| !g.foes.is_empty());
+        let sense = if sheet.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(size, sense);
         let painter = ui.painter();
         stripe(painter, rect, i, response.hovered());
-        let foe = Foe::of(kill);
+        let ink_of_rank = rank_color(foe.rank);
         let bar = Rect::from_min_size(rect.min, Vec2::new(3.0, ROW));
-        painter.rect_filled(bar, 0.0, foe.color());
+        painter.rect_filled(bar, 0.0, ink_of_rank);
         let y = rect.center().y;
         let at = Pos2::new(rect.left() + 34.0, y);
         let number = if kill.number > 0 { kill.number } else { i + 1 };
@@ -451,14 +507,28 @@ pub fn kills(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
         painter.text(at, Align2::RIGHT_CENTER, time, font, MUTED);
         let left = rect.left() + 104.0;
         let room = rect.right() - 10.0 - left;
-        let (name, faction) = (room * 0.36, room * 0.15);
+        let (name, faction) = (room * 0.28, room * 0.335);
         let top = y - 9.0;
         let hidden = kill.name.is_empty();
         let color = if hidden { MUTED } else { BRIGHT };
         let text = victim(lang, kill);
         line(painter, Pos2::new(left, top), text, 14.0, color, name - 8.0);
-        let at = Pos2::new(left + name, top + 0.5);
-        line(painter, at, &kill.faction, 13.0, foe.color(), faction - 6.0);
+        let mut at = Pos2::new(left + name, top + 0.5);
+        if let Some(url) = foe.gang.and_then(|g| g.portrait(&data.game.maps)) {
+            const FACE: f32 = 24.0;
+            let place = Pos2::new(at.x + FACE / 2.0, y);
+            let place = Rect::from_center_size(place, Vec2::splat(FACE));
+            portrait(painter, place, |painter, rect| {
+                if let Image::Ready(texture, _) = tiles.image(url) {
+                    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                    painter.image(texture, rect, uv, Color32::WHITE);
+                }
+            });
+            at.x += FACE + 7.0;
+        }
+        let width = left + name + faction - 6.0 - at.x;
+        let title = foe.title(lang, kill);
+        line(painter, at, &title, 13.0, ink_of_rank, width);
         // La carte n'est répétée que si la partie en a traversé plusieurs.
         let place = if raid.maps.len() > 1 {
             kill.place.as_str()
@@ -479,6 +549,19 @@ pub fn kills(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
         };
         let at = Pos2::new(left + name + faction, top + 0.5);
         line(painter, at, &how, 13.0, ink, room - name - faction);
+        if let Some(gang) = sheet {
+            let hint = tr(lang, "Ouvrir la fiche", "Open the sheet");
+            let hint = if title.is_empty() || gang.rank == Rank::Boss {
+                hint.to_owned()
+            } else {
+                format!("{title}\n{hint}")
+            };
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.on_hover_text(hint).clicked() {
+                shared.lock().open_foe(gang.foes);
+                wake(ui.ctx());
+            }
+        }
     }
 }
 

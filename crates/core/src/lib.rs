@@ -34,6 +34,7 @@ mod time;
 mod tracker;
 mod tree;
 mod update;
+mod victims;
 mod wiki;
 
 pub use api::{Client, Error, Fetched, Fetcher, GameMode, Lang};
@@ -83,4 +84,5 @@ pub use time::{date, log_time, now};
 pub use tracker::{ObjectiveState, Progress, TaskState, TokenInfo, Tracker, TrackerError};
 pub use tree::{Node, Tree};
 pub use update::{GITHUB, Release, Version, github_repo, latest_release};
+pub use victims::{Gang, Rank, victim};
 pub use wiki::{WikiImage, cache_images, quest_images};

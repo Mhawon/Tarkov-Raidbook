@@ -198,11 +198,11 @@ pub fn history(
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
-                    raid_sheet::timeline(ui, lang, raid);
+                    raid_sheet::timeline(ui, lang, data, raid);
                     raid_sheet::missing(ui, lang, raid);
                     ui.add_space(4.0);
                     edited = edited.take().or(edit(ui, lang, raid));
-                    raid_sheet::kills(ui, lang, raid);
+                    raid_sheet::kills(ui, shared, data, tiles, lang, raid);
                     raid_sheet::stats(ui, lang, raid);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {

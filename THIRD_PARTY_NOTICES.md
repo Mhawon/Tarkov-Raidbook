@@ -3,6 +3,7 @@
 - **`assets/maps.json`** : configuration des cartes de [tarkov-dev](https://github.com/the-hideout/tarkov-dev), licence MIT, © 2019 Oskar Risberg.
 - **`assets/loot/`** : icônes des conteneurs de tarkov-dev, même licence.
 - **`assets/quest_rules.json`** : conditions de quêtes (paliers, nombres) relevées dans les données de tarkov.dev et sur le wiki ; notes rédigées pour ce projet.
+- **`assets/names.json`** : noms des gardes et des groupes du jeu, relevés sur le wiki.
 - **`assets/cache_photos.json`** : noms de fichiers du wiki, sans les images.
 - **`assets/fonts/symbols.ttf`** : extrait de DejaVu Sans, licence Bitstream Vera / DejaVu.
 - **`assets/fonts/ChakraPetch-*.ttf`** : [Chakra Petch](https://github.com/m4rc1e/Chakra-Petch), © 2018 The Chakra Petch Project Authors, licence SIL Open Font 1.1 (`ChakraPetch-OFL.txt`).

@@ -209,6 +209,14 @@ impl Dashboard {
             profile: &profile,
             rules: &rules,
         };
+        // Demandée depuis une partie ; elle attend que les fiches soient chargées.
+        if let Some(ids) = self.shared.lock().foe.take() {
+            self.items.browse(Shelf::Bosses);
+            let known = |id: &&&str| catalog.foes.iter().any(|f| f.id == **id);
+            if let Some(id) = ids.iter().find(known) {
+                self.items.meet((*id).to_owned());
+            }
+        }
         self.scene(Page::Items, None);
         self.shelf_bar(ui, &view, &catalog);
         self.find(ui.ctx(), &catalog);

@@ -327,6 +327,8 @@ pub struct State {
     pub exit_pages: HashMap<String, Load<Vec<ExitPage>>>,
     /// Objet que la page « Encyclopédie » doit ouvrir.
     pub item: Option<String>,
+    /// Boss ou groupe dont elle doit ouvrir la fiche : identifiants, le premier connu convient.
+    pub foe: Option<&'static [&'static str]>,
     pub pin: Option<Arc<Pin>>,
     /// La carte (nom normalisé) doit se cadrer sur l'objet épinglé.
     pub show_pin: Option<String>,
@@ -432,7 +434,15 @@ impl State {
 
     /// Montre un objet dans le tableau de bord.
     pub fn open_item(&mut self, item: &str) {
+        self.foe = None;
         self.item = Some(item.to_owned());
+        self.open_page(Page::Items);
+    }
+
+    /// Montre la fiche d'un boss, de ses gardes ou d'un groupe.
+    pub fn open_foe(&mut self, ids: &'static [&'static str]) {
+        self.item = None;
+        self.foe = Some(ids);
         self.open_page(Page::Items);
     }
 
@@ -800,6 +810,7 @@ impl Shared {
             articles: HashMap::new(),
             exit_pages: HashMap::new(),
             item: None,
+            foe: None,
             pin: None,
             show_pin: None,
             visible: false,

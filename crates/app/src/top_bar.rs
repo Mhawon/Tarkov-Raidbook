@@ -238,6 +238,7 @@ impl Dashboard {
             state.page = place.page;
             state.tree = None;
             state.item = None;
+            state.foe = None;
         }
         match place.page {
             Page::Quests if place.story => {
