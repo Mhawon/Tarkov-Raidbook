@@ -5,9 +5,10 @@ use eframe::egui::{
     self, Align2, Color32, CursorIcon, FontId, Pos2, Rect, Response, Sense, Shape, Stroke,
     StrokeKind, Vec2,
 };
-use tmo_core::{Dataset, Lang, Quest, Status};
+use tmo_core::{Dataset, GameMap, Lang, Quest, Status};
 
 use crate::dashboard::{Dashboard, List, View, line, signed};
+use crate::overlay::wake;
 use crate::quest_card::{GREY, paint_trader};
 use crate::raid_sheet::photo_url;
 use crate::text::{tr, trader_name};
@@ -20,6 +21,8 @@ const NAME: f32 = 20.0;
 const GAP: f32 = 8.0;
 /// Largeur du bouton qui échange marchands et cartes.
 const SWITCH: f32 = 24.0;
+/// Côté du raccourci vers la carte, dans le coin de son image.
+const OPEN: f32 = 24.0;
 
 /// Ce que montre la liste des quêtes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,11 +58,15 @@ pub fn family(map: &str) -> &str {
         .unwrap_or(map)
 }
 
-pub fn map_name<'d>(data: &'d Dataset, key: &'d str) -> &'d str {
+/// Carte qui représente une famille : celle qui en porte le nom, sinon une variante.
+fn family_map<'d>(data: &'d Dataset, key: &str) -> Option<&'d GameMap> {
     let maps = &data.game.maps;
     let exact = maps.iter().find(|m| m.normalized_name == key);
-    let any = || maps.iter().find(|m| family(&m.normalized_name) == key);
-    exact.or_else(any).map_or(key, |m| m.name.as_str())
+    exact.or_else(|| maps.iter().find(|m| family(&m.normalized_name) == key))
+}
+
+pub fn map_name<'d>(data: &'d Dataset, key: &'d str) -> &'d str {
+    family_map(data, key).map_or(key, |m| m.name.as_str())
 }
 
 /// Place d'un marchand dans les données ; les inconnus à la fin.
@@ -163,7 +170,8 @@ impl Dashboard {
             return;
         }
         let chosen = !self.story && self.pick == *pick;
-        let bright = chosen || response.hovered();
+        // Le raccourci posé dessus ne doit pas assombrir la case.
+        let bright = chosen || response.contains_pointer();
         let mine = all.iter().filter(|(q, _)| pick.holds(view.data, q));
         let (taken, open) = mine.fold((0, 0), |(taken, open): Counts, (_, status)| {
             (
@@ -240,6 +248,51 @@ impl Dashboard {
             self.pick = pick.clone();
             self.story = false;
         }
+        if let Pick::Map(key) = pick
+            && let Some(map) = family_map(view.data, key)
+        {
+            self.map_shortcut(ui, lang, picture, map);
+        }
+    }
+
+    /// Ouvre cette carte dans sa fenêtre, sans changer la liste.
+    fn map_shortcut(&self, ui: &egui::Ui, lang: Lang, picture: Rect, map: &GameMap) {
+        let corner = picture.right_bottom() - Vec2::splat(1.0);
+        let rect = Rect::from_min_max(corner - Vec2::splat(OPEN), corner);
+        let id = ui.scope_id().with(("open-map", &map.normalized_name));
+        // Après la case : c'est lui qui prend le clic.
+        let response = ui.interact(rect, id, Sense::click());
+        let (fill, ink) = if response.hovered() {
+            (theme::RAISED, BRIGHT)
+        } else {
+            (theme::glass(), BONE)
+        };
+        ui.painter().rect_filled(rect, 0.0, fill);
+        paint_map(ui.painter(), rect.center(), ink);
+        let hint = tr(lang, "Ouvrir la carte", "Open the map");
+        let response = response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(format!("{hint}\n{}", map.name));
+        if response.clicked() {
+            let mut state = self.shared.lock();
+            state.settings.map.clone_from(&map.normalized_name);
+            state.open_map(None);
+            drop(state);
+            wake(ui.ctx());
+        }
+    }
+}
+
+/// Carte dépliée en trois volets.
+fn paint_map(painter: &egui::Painter, middle: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.4, color);
+    let folds = [(-7.0, -4.0), (-2.5, -6.0), (2.5, -4.0), (7.0, -6.0)];
+    let top = folds.map(|(x, y)| middle + Vec2::new(x, y));
+    let bottom = folds.map(|(x, y)| middle + Vec2::new(x, y + 10.0));
+    let edge = top.into_iter().chain(bottom.into_iter().rev());
+    painter.add(Shape::closed_line(edge.collect(), stroke));
+    for i in [1, 2] {
+        painter.line_segment([top[i], bottom[i]], stroke);
     }
 }
 
