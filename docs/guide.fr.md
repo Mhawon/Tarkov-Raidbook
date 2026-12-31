@@ -216,6 +216,12 @@ La capture va ensuite à la corbeille. Seules sont concernées celles prises pen
 
 Une capture prise dans la zone d'un lieu à visiter valide cet objectif, si la quête est prise et la partie en cours. Un bouton « Annuler », dans le tableau de bord, permet de revenir en arrière. S'il faut aussi s'extraire, ou tout faire en une partie, l'objectif attend la fin de la partie. Réglable dans « Suivi automatique ».
 
+### End of the Line
+
+Tarkov.dev n'a pas encore de fond pour cette carte. En attendant, l'étage des laboratoires montre le plan du jeu, chargé depuis le wiki et calé à un ou deux mètres près, avec le nom des salles et celles où peut se trouver un serveur NODE-3. Les autres étages (dépôt ferroviaire, passerelles, niveaux 03, 02 et 01) ont un quadrillage de 10 m avec les sorties, les apparitions et les boss.
+
+Les caisses et portes à cadenas remplacent les conteneurs, pas encore publiés. Le fond et les conteneurs de tarkov.dev prendront la place tout seuls dès leur parution.
+
 ### Temps de trajet
 
 Au survol d'une sortie ou d'un point de quête : la distance, puis le temps estimé en marche et en course, d'après la dernière position. Pour une sortie, si le temps restant de la partie a été lu, un avertissement s'affiche quand elle est trop loin ou qu'il resterait moins de trois minutes.

@@ -94,6 +94,12 @@ pub fn floor_name(lang: Lang, name: Option<&str>) -> String {
         "Garage" => "Garage",
         "Bunkers" => "Bunkers",
         "Technical" => "Niveau technique",
+        "Depot" => "Dépôt ferroviaire",
+        "Walkways" => "Passerelles",
+        "Laboratories" => "Laboratoires",
+        "Level 03" => "Niveau 03, logements",
+        "Level 02" => "Niveau 02, médical",
+        "Level 01" => "Niveau 01, sorties",
         other => other,
     }
     .to_owned()

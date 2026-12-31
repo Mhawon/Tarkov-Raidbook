@@ -70,6 +70,7 @@ fn page_name(map: &str) -> Option<&'static str> {
         "the-labyrinth" => "The Labyrinth",
         "terminal" => "Terminal",
         "icebreaker" => "Icebreaker",
+        "end-of-the-line" => "End of the Line",
         _ => return None,
     })
 }
@@ -167,6 +168,11 @@ fn exit(columns: &[String], cells: &[String], transit: bool) -> Option<ExitPage>
         cells.get(i).map(String::as_str)
     };
     let name = lines(cell("name")?).into_iter().next()?;
+    // « || » au début d'une ligne laisse une barre, et une icône son nom écrit deux fois.
+    let needs = lines(cell("requirements").unwrap_or_default());
+    let needs = needs.iter().map(|n| n.trim_start_matches('|').to_owned());
+    let mut needs: Vec<_> = needs.collect();
+    needs.dedup();
     let photo = cells.first().and_then(|c| {
         let (_, file) = c.split_once("[[File:")?;
         let file = file.split(['|', ']']).next()?;
@@ -190,7 +196,7 @@ fn exit(columns: &[String], cells: &[String], transit: bool) -> Option<ExitPage>
     Some(ExitPage {
         always: [side("PMC:"), side("Scav:")],
         single_use: cell("single-use").and_then(open) == Some(true),
-        needs: lines(cell("requirements").unwrap_or_default()),
+        needs,
         name,
         transit,
         photo,

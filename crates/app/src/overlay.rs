@@ -1254,7 +1254,12 @@ impl MapFrame<'_> {
         }
         if map.layer_map != config.key {
             map.layer_map.clone_from(&config.key);
-            map.layer = None;
+            // Là où est le joueur, s'il est connu.
+            let here = self.trail.last();
+            map.layer = match here.filter(|f| f.map == game.normalized_name) {
+                Some(f) => config.layer_at(f.pos.x, f.pos.z, f.pos.y, f.pos.y),
+                None => config.first_layer(),
+            };
             // Tout est rallumé à chaque arrivée.
             self.settings.labyrinth_off.clear();
         }
@@ -2414,7 +2419,12 @@ impl MapFrame<'_> {
     ) {
         let rect = ui.available_rect_before_wrap();
         let whole = Camera::fit(rect, config.world_rect());
-        let view = map.views.entry(config.key.clone()).or_insert(whole);
+        // Un seul étage dessiné : s'y cadrer, plutôt que sur tout le bâtiment.
+        let start = match config.first_layer() {
+            Some(first) if map.layer == Some(first) => Camera::fit(rect, config.sheet_rect()),
+            _ => whole,
+        };
+        let view = map.views.entry(config.key.clone()).or_insert(start);
         let mut camera = Camera { rect, view: *view };
         let response = ui.interact(rect, ui.scope_id().with("map"), Sense::click_and_drag());
         let pointer = response.hover_pos();
@@ -2457,7 +2467,7 @@ impl MapFrame<'_> {
             |p| camera.to_screen(p),
         );
 
-        if config.is_blank() {
+        if sheets.is_empty() {
             blank(&painter, camera, config, self.lang());
         }
 
@@ -3130,13 +3140,14 @@ impl MapFrame<'_> {
             if height || !painter.clip_rect().contains(at) {
                 continue;
             }
+            let text = place_name(self.lang(), label);
             let size = (label.size / 100.0 * 12.0).clamp(8.0, 18.0) as f32;
             let color = Color32::from_white_alpha(200).gamma_multiply(self.opacity.max(0.6));
             let font = FontId::proportional(size);
             let shadow = Color32::from_black_alpha(200);
             let angle = label.rotation.to_radians() as f32;
             for (offset, color) in [(Vec2::splat(1.0), shadow), (Vec2::ZERO, color)] {
-                let galley = painter.layout_no_wrap(label.text.clone(), font.clone(), color);
+                let galley = painter.layout_no_wrap(text.clone(), font.clone(), color);
                 let half = egui::emath::Rot2::from_angle(angle) * (galley.size() / 2.0);
                 let shape = egui::epaint::TextShape::new(at - half + offset, galley, color);
                 painter.add(shape.with_angle(angle));
@@ -3402,7 +3413,7 @@ impl MapFrame<'_> {
                     );
                     lines.push(format!("{same} {text}"));
                 }
-                let near = nearest_label(config, place);
+                let near = nearest_label(self.lang(), config, place);
                 if let Some(near) = near {
                     lines.push(format!("{} {near}", tr(self.lang(), "Près de :", "Near:")));
                 }
@@ -3503,13 +3514,16 @@ fn quest_spot(
 }
 
 /// Lieu écrit sur la carte le plus proche d'un point, s'il est vraiment à côté.
-fn nearest_label<'a>(config: &'a MapConfig, place: &Place) -> Option<&'a str> {
+fn nearest_label<'a>(lang: Lang, config: &'a MapConfig, place: &Place) -> Option<&'a str> {
     /// En mètres.
     const REACH: f64 = 60.0;
     let distance = |l: &tmo_core::Label| (l.x - place.pos.x).hypot(l.z - place.pos.z);
-    let near = config.labels.iter().filter(|l| distance(l) < REACH);
+    // Pas une salle d'un autre étage.
+    let level = |l: &tmo_core::Label| place.top >= l.bottom && place.bottom < l.top;
+    let near = config.labels.iter();
+    let near = near.filter(|l| distance(l) < REACH && level(l));
     let label = near.min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-    Some(label.text.trim())
+    Some(place_name(lang, label).trim())
 }
 
 fn places_on<'d>(objective: &'d Objective, game: &GameMap) -> impl Iterator<Item = &'d Place> {
@@ -4060,13 +4074,14 @@ fn unlock_button(ctx: &egui::Context, settings: &mut Settings) {
 
 /// Quadrillage à la place du fond, pour juger des distances.
 fn blank(painter: &egui::Painter, camera: Camera, config: &MapConfig, lang: Lang) {
-    const STEP: f64 = 50.0;
     let area = config.bounds;
+    // Plusieurs étages : un bâtiment, qui demande des carreaux plus petits.
+    let step = if config.layers.is_empty() { 50.0 } else { 10.0 };
     let line = Stroke::new(1.0, Color32::from_white_alpha(22));
     let at = |x: f64, z: f64| camera.to_screen(config.project(x, z));
     let steps = |from: f64, to: f64| {
-        let range = (from / STEP).ceil() as i32..=(to / STEP).floor() as i32;
-        range.map(|i| f64::from(i) * STEP)
+        let range = (from / step).ceil() as i32..=(to / step).floor() as i32;
+        range.map(|i| f64::from(i) * step)
     };
     for x in steps(area.min.x, area.max.x) {
         painter.line_segment([at(x, area.min.y), at(x, area.max.y)], line);
@@ -4076,9 +4091,10 @@ fn blank(painter: &egui::Painter, camera: Camera, config: &MapConfig, lang: Lang
     }
     let text = tr(
         lang,
-        "Fond de carte pas encore disponible, carreaux de 50 m",
-        "Map background not available yet, 50 m grid",
+        "Fond de carte pas encore disponible, carreaux de",
+        "Map background not available yet, grid of",
     );
+    let text = format!("{text} {step} m");
     painter.text(
         painter.clip_rect().center_bottom() - Vec2::new(0.0, 6.0),
         Align2::CENTER_BOTTOM,
@@ -4088,16 +4104,27 @@ fn blank(painter: &egui::Painter, camera: Camera, config: &MapConfig, lang: Lang
     );
 }
 
+/// Nom d'un lieu : ceux de tarkov.dev n'existent qu'en anglais.
+fn place_name(lang: Lang, label: &tmo_core::Label) -> &String {
+    let french = label.french.as_ref().filter(|_| lang == Lang::Fr);
+    french.unwrap_or(&label.text)
+}
+
 /// Auteur du fond de carte, exigé par la licence CC BY-NC-SA.
 fn credits(painter: &egui::Painter, rect: egui::Rect, config: &MapConfig) {
-    if config.is_blank() {
+    if config.is_blank() && config.first_layer().is_none() {
         return;
     }
     let author = config.author.as_deref().unwrap_or("tarkov.dev");
     painter.text(
         rect.right_bottom() - Vec2::new(22.0, 4.0),
         Align2::RIGHT_BOTTOM,
-        format!("© {author} / tarkov.dev"),
+        // Le plan de secours ne vient pas du site.
+        if config.is_blank() {
+            format!("© {author}")
+        } else {
+            format!("© {author} / tarkov.dev")
+        },
         FontId::proportional(10.0),
         Color32::from_white_alpha(110),
     );

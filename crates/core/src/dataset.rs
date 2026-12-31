@@ -10,6 +10,9 @@ const CONFIG_URL: &str =
     "https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json";
 /// Copie embarquée : utilisée si celle du site est injoignable ou a changé de format.
 const BUNDLED_CONFIG: &[u8] = include_bytes!("../../../assets/maps.json");
+/// Cartes que tarkov.dev n'a pas encore dessinées, au même format. End of the Line : plan du jeu,
+/// chargé depuis le wiki, calé sur les positions connues à un ou deux mètres près.
+const EXTRA_CONFIG: &[u8] = include_bytes!("../../../assets/extra_maps.json");
 
 pub struct Dataset {
     pub configs: Vec<MapConfig>,
@@ -228,9 +231,14 @@ const ENOUGH: usize = 10;
 
 /// Une carte sans fond serait introuvable dans l'outil, avec ses boss et ses sorties.
 fn add_blank_maps(game: &GameData, configs: &mut Vec<MapConfig>) {
+    let extra = maps::parse(EXTRA_CONFIG).unwrap_or_default();
     for map in &game.maps {
         let known = configs.iter().any(|c| c.matches(&map.normalized_name));
         if known || map.markers.len() < ENOUGH {
+            continue;
+        }
+        if let Some(config) = extra.iter().find(|c| c.matches(&map.normalized_name)) {
+            configs.push(config.clone());
             continue;
         }
         let points = map.markers.iter().map(|m| (m.pos.x, m.pos.z));
@@ -349,6 +357,9 @@ mod tests {
             assert!(config.is_on(None, marker.pos.x, marker.pos.z, marker.bottom, marker.top));
         }
         assert_eq!(game.maps[1].bosses[0].name, "Povodyr");
+        // Celle-ci a un plan de secours, un étage au moins.
+        let extra = maps::parse(EXTRA_CONFIG).unwrap();
+        assert!(!extra.is_empty() && extra.iter().all(|c| c.first_layer().is_some()));
         // Le fond du site, dès qu'il existe, a la priorité.
         add_blank_maps(&game, &mut configs);
         assert_eq!(configs.len(), before + 1);

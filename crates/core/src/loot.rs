@@ -62,7 +62,7 @@ impl Loot {
             "weapon-box" => Self::Weapon,
             "wooden-ammo-box" => Self::Ammo,
             "grenade-box" => Self::Grenade,
-            "wooden-crate" => Self::Crate,
+            "wooden-crate" | "padlocked-crate" => Self::Crate,
             "technical-supply-crate" | "ration-supply-crate" => Self::Supply,
             "medbag" | "medcase" | "medical-supply-crate" => Self::Medical,
             "toolbox" => Self::Toolbox,

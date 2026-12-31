@@ -258,6 +258,10 @@ fn french(need: &str) -> String {
             "Ouvrir la porte depuis la salle Y21, à l'étage, près de R22"
         }
         "Sink the water level" => "Faire baisser le niveau de l'eau",
+        "Sink the water level inside the train station control room" => {
+            "Vider l'eau depuis la salle de contrôle de la gare, interrupteur de gauche"
+        }
+        "Povodyr's map" => "La carte de Povodyr, sur le boss",
         _ => return thing(need),
     };
     known.to_owned()

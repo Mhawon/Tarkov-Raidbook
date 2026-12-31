@@ -24,6 +24,7 @@ pub fn photo_url(map: &str) -> Option<String> {
         m if m.contains("ground-zero") => "b/bc/Ground_Zero_Showcase_1.png",
         m if m.contains("labyrinth") => "a/a3/The_Labyrinth_Showcase_1.png",
         m if m.contains("lab") => "5/5e/The_Lab_Showcase_1.png",
+        "end-of-the-line" => "5/5c/End_of_Line_Showcase_1.jpg",
         "customs" => "6/67/Customs_Showcase_1.png",
         "icebreaker" => "1/10/Icebreaker_Showcase_1.png",
         "interchange" => "7/7d/Interchange_Showcase_1.png",

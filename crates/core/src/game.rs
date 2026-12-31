@@ -721,13 +721,25 @@ impl Parser<'_> {
             let name = v["name"].as_str().and_then(|n| p.texts.find(n));
             marker(Kind::Switch, name.unwrap_or_default().to_owned(), v)
         }));
-        let containers = self.each(&v["lootContainers"], |p, v| {
+        let mut containers = self.each(&v["lootContainers"], |p, v| {
             let known = &p.containers[v["lootContainer"].as_str()?];
             let name = p.texts.get(known["name"].as_str()?);
             let pos = position(&v["position"])?;
             let key = text(&known["normalizedName"])?;
             Some(Container::new(&normalized_name, key, name, pos))
         });
+        // Carte neuve : les cadenas sont connus avant les caisses qu'ils ferment.
+        if containers.is_empty() {
+            containers = self.each(&v["padlocks"], |p, v| {
+                let name = match p.texts.lang {
+                    Lang::Fr => "Caisse ou porte à cadenas",
+                    Lang::En => "Padlocked crate or door",
+                };
+                let key = "padlocked-crate".to_owned();
+                let pos = position(&v["position"])?;
+                Some(Container::new(&normalized_name, key, name.to_owned(), pos))
+            });
+        }
         Some(GameMap {
             containers,
             id: text(&v["id"])?,

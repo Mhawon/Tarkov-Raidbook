@@ -36,6 +36,19 @@ impl Rect {
         p.x >= self.min.x && p.x <= self.max.x && p.y >= self.min.y && p.y <= self.max.y
     }
 
+    fn union(&self, other: &Self) -> Self {
+        Self {
+            min: Point {
+                x: self.min.x.min(other.min.x),
+                y: self.min.y.min(other.min.y),
+            },
+            max: Point {
+                x: self.max.x.max(other.max.x),
+                y: self.max.y.max(other.max.y),
+            },
+        }
+    }
+
     pub fn expand(&self, by: f64) -> Self {
         Self {
             min: Point {
@@ -99,6 +112,7 @@ pub struct Label {
     pub x: f64,
     pub z: f64,
     pub text: String,
+    pub french: Option<String>,
     pub rotation: f64,
     /// En pourcentage de la taille normale.
     pub size: f64,
@@ -172,6 +186,14 @@ impl MapConfig {
         self.svg_path.is_none() && self.tile_path.is_none()
     }
 
+    /// Étage à montrer d'abord : le rez-de-chaussée, ou le premier dessiné s'il ne l'est pas.
+    pub fn first_layer(&self) -> Option<usize> {
+        let drawn = |l: &Layer| l.tile_path.is_some();
+        self.is_blank()
+            .then(|| self.layers.iter().position(drawn))
+            .flatten()
+    }
+
     /// Coordonnées de jeu → monde.
     pub fn project(&self, x: f64, z: f64) -> Point {
         let (sin, cos) = self.rotation.to_radians().sin_cos();
@@ -191,14 +213,21 @@ impl MapConfig {
     }
 
     fn project_rect(&self, rect: &Rect) -> Rect {
-        Rect::from_corners(
-            self.project(rect.min.x, rect.min.y),
-            self.project(rect.max.x, rect.max.y),
-        )
+        // Les quatre coins : une carte peut être tournée d'un angle quelconque.
+        let (min, max) = (rect.min, rect.max);
+        let one = Rect::from_corners(self.project(min.x, min.y), self.project(max.x, max.y));
+        let two = Rect::from_corners(self.project(min.x, max.y), self.project(max.x, min.y));
+        one.union(&two)
     }
 
     pub fn world_rect(&self) -> Rect {
         self.project_rect(&self.bounds)
+    }
+
+    /// Place d'un étage fait d'une seule image.
+    pub fn sheet_rect(&self) -> Rect {
+        let side = self.tile_size;
+        Rect::from_corners(Point::default(), Point { x: side, y: side })
     }
 
     pub fn svg_world_rect(&self) -> Rect {
@@ -356,6 +385,7 @@ fn label(v: &Value) -> Option<Label> {
         x,
         z,
         text: text(&v["text"])?,
+        french: text(&v["fr"]),
         rotation: number(&v["rotation"]).unwrap_or(0.0),
         size: number(&v["size"]).unwrap_or(100.0),
         bottom: number(&v["bottom"]).unwrap_or(f64::NEG_INFINITY),
@@ -395,6 +425,30 @@ mod tests {
                 "{}",
                 m.key
             );
+        }
+    }
+
+    #[test]
+    fn plan_of_end_of_the_line() {
+        let maps = parse(include_bytes!("../../../assets/extra_maps.json")).unwrap();
+        let map = &maps[0];
+        let labs = map.first_layer();
+        assert_eq!(
+            labs.map(|i| map.layers[i].name.as_str()),
+            Some("Laboratories")
+        );
+        // Dépôt, laboratoires, logements, Povodyr, transit vers Bois.
+        let floor = |y| map.layer_at(0.0, 0.0, y, y).map_or(0, |i| i + 1);
+        let heights = [-27.0, -20.8, -11.0, 1.5, 6.2, 9.5, 17.55, 26.4];
+        assert_eq!(heights.map(floor), [0, 0, 1, 2, 2, 3, 4, 5]);
+        assert_eq!(map.floors().len(), 6);
+        // Coin de la salle R8, relevé sur l'image de 2048 pixels.
+        let at = map.project(-32.68, 68.65);
+        assert!((at.x * 8.0 - 1573.0).abs() < 20.0 && (at.y * 8.0 - 997.0).abs() < 20.0);
+        for label in &map.labels {
+            assert!(label.french.is_some());
+            let at = map.project(label.x, label.z);
+            assert!((0.0..256.0).contains(&at.x) && (0.0..256.0).contains(&at.y));
         }
     }
 
