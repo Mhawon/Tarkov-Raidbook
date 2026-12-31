@@ -136,6 +136,9 @@ pub struct Settings {
     pub needs: bool,
     /// `Kind::Boss` n'y sert pas : voir `bosses`.
     pub shown: Vec<Kind>,
+    /// Afficher les spawns PMC de The Labyrinth dès son ouverture.
+    #[serde(default = "default_labyrinth_spawns")]
+    pub labyrinth_spawns: bool,
     /// Noms des boss dont les lieux d'apparition sont sur la carte.
     pub bosses: Vec<String>,
     /// Familles de conteneurs montrées.
@@ -194,12 +197,17 @@ impl Default for Settings {
             needs: true,
             bosses: Vec::new(),
             loot: Vec::new(),
+            labyrinth_spawns: true,
             shown: vec![Kind::ExtractPmc, Kind::ExtractShared, Kind::Transit],
         }
     }
 }
 
 fn default_always_on_top() -> bool {
+    true
+}
+
+fn default_labyrinth_spawns() -> bool {
     true
 }
 
