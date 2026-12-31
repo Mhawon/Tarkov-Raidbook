@@ -85,4 +85,4 @@ pub use tracker::{ObjectiveState, Progress, TaskState, TokenInfo, Tracker, Track
 pub use tree::{Node, Tree};
 pub use update::{GITHUB, Release, Version, github_repo, latest_release};
 pub use victims::{Gang, Rank, victim};
-pub use wiki::{WikiImage, cache_images, quest_images};
+pub use wiki::{WikiImage, cache_images, named_images, quest_images};

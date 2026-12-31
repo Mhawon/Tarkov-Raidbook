@@ -10,7 +10,7 @@ use tmo_core::{
     Article, Catalog, Client, Dataset, End, Error, ExitPage, GameMap, GameMode, Kind, Objective,
     Pos, Profile, Progress, QuestEvent, QuestRecord, QuestState, Raid, Ritual, Side, Store,
     StoryPage, WikiImage, article, cache_images, door_images, exit_pages, finished_steps,
-    load_catalog, now, quest_images, visited,
+    load_catalog, named_images, now, quest_images, visited,
 };
 
 use crate::engine::Command;
@@ -1410,6 +1410,19 @@ impl Shared {
         let map = map.to_owned();
         self.load_images(doors_key(&map), repaint, move || {
             door_images(&Client::default(), &Store::new(cache), &map, &keys)
+        });
+    }
+
+    /// Cherche des photos du wiki choisies d'avance, sous ce nom.
+    pub fn load_named(
+        &self,
+        name: &'static str,
+        files: Vec<&'static str>,
+        cache: PathBuf,
+        repaint: impl FnOnce() + Send + 'static,
+    ) {
+        self.load_images(name.to_owned(), repaint, move || {
+            named_images(&Client::default(), &Store::new(cache), name, &files)
         });
     }
 

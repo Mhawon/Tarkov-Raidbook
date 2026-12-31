@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, ViewportBuilder,
-    ViewportId,
+    ViewportCommand, ViewportId,
 };
 use tmo_core::{Chapter, ChapterRecord, Dataset, Lang, Row, StepState};
 
 use crate::dashboard::{line, lines, signed};
+use crate::platform;
 use crate::quest_card::{Mark, paint_mark, paint_trader};
 use crate::reading::expected;
 use crate::state::Shared;
@@ -21,6 +22,7 @@ use crate::tiles::Tiles;
 use crate::traders::{Page, Session, Sight};
 use crate::widgets::roman;
 
+const TITLE: &str = "Tarkov Raidbook - lecture";
 const SIZE: Vec2 = Vec2::new(420.0, 292.0);
 const MARGIN: f32 = 14.0;
 /// Après la dernière ligne nouvelle, l'outil est encore dit « en lecture » ce temps-là.
@@ -50,7 +52,7 @@ pub fn window(area: [i32; 4], pixels_per_point: f32) -> ViewportBuilder {
     let size = Vec2::new(SIZE.x.min(room), SIZE.y);
     let at = egui::pos2(right, bottom) / pixels_per_point - size;
     ViewportBuilder::default()
-        .with_title("Tarkov Raidbook - lecture")
+        .with_title(TITLE)
         .with_position(at)
         .with_inner_size(size)
         .with_decorations(false)
@@ -82,7 +84,12 @@ impl ScanHud {
 
     pub fn show(&self, ctx: &egui::Context, window: ViewportBuilder) {
         let this = self.clone();
-        ctx.show_viewport_deferred(id(), window, move |ui, _| this.ui(ui));
+        ctx.show_viewport_deferred(id(), window, move |ui, _| {
+            if ui.ctx().cumulative_frame_nr() < 5 {
+                platform::no_frame(TITLE);
+            }
+            this.ui(ui);
+        });
     }
 
     fn ui(&self, ui: &mut egui::Ui) {
@@ -108,12 +115,28 @@ impl ScanHud {
             session: &session,
             data: &data,
         };
-        scan.paint(ui, tiles);
+        let height = scan.paint(ui, tiles);
+        fit(&ctx, height);
         // Récupère les portraits arrivés, et demande les autres.
         tiles.draw(ui.painter(), &[], Default::default(), 1.0, 1.0, |_| {
             Pos2::ZERO
         });
     }
+}
+
+/// Donne à la fenêtre la hauteur du panneau, sans déplacer son bas : Windows l'entoure d'une ombre,
+/// qui se verrait autour d'une zone vide.
+fn fit(ctx: &egui::Context, height: f32) {
+    let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+    let (Some(outer), Some(inner)) = (outer, inner) else {
+        return;
+    };
+    if (inner.height() - height).abs() < 1.5 {
+        return;
+    }
+    let top = Pos2::new(outer.left(), outer.bottom() - height);
+    ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(inner.width(), height)));
+    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(top));
 }
 
 /// Où en est la lecture : dit par la couleur du panneau.
@@ -154,7 +177,8 @@ impl Scan<'_> {
         }
     }
 
-    fn paint(self, ui: &egui::Ui, tiles: &mut Tiles) {
+    /// Dessine le panneau et renvoie sa hauteur.
+    fn paint(self, ui: &egui::Ui, tiles: &mut Tiles) -> f32 {
         const HEAD: f32 = 78.0;
         const NUMBERS: f32 = 48.0;
         const LINE: f32 = 21.0;
@@ -200,6 +224,7 @@ impl Scan<'_> {
         if pace == Pace::Busy {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
+        height
     }
 
     /// Qui ou quoi est lu, dans un viseur que balaie une ligne tant que la lecture avance.

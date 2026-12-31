@@ -183,11 +183,38 @@ struct LabyrinthChamber {
     number: u8,
     name_fr: &'static str,
     name_en: &'static str,
-    summary_fr: &'static str,
-    summary_en: &'static str,
-    steps_fr: &'static [&'static str],
-    steps_en: &'static [&'static str],
+    /// Photos : noms de fichiers du wiki, chargées à l'affichage.
+    photo: &'static str,
+    steps: &'static [Step],
     items: &'static [(&'static str, &'static str, &'static str, &'static str)],
+    /// Où peut être l'objet à trouver, le dernier de `items`.
+    finds: &'static [Find],
+}
+
+struct Step {
+    fr: &'static str,
+    en: &'static str,
+    /// Vide si le wiki n'en a pas ; l'icône de l'objet la remplace.
+    photo: &'static str,
+    item: &'static str,
+}
+
+struct Find {
+    file: &'static str,
+    fr: &'static str,
+    en: &'static str,
+}
+
+/// Place des photos du guide dans `State::wiki`.
+const GUIDE: &str = "labyrinth-guide";
+
+fn guide_files() -> Vec<&'static str> {
+    let files = LABYRINTH_CHAMBERS.iter().flat_map(|c| {
+        let steps = c.steps.iter().map(|s| s.photo);
+        let finds = c.finds.iter().map(|f| f.file);
+        std::iter::once(c.photo).chain(steps).chain(finds)
+    });
+    files.filter(|f| !f.is_empty()).collect()
 }
 
 const LABYRINTH_CHAMBERS: [LabyrinthChamber; 5] = [
@@ -195,17 +222,26 @@ const LABYRINTH_CHAMBERS: [LabyrinthChamber; 5] = [
         number: 1,
         name_fr: "Bassin toxique",
         name_en: "Toxic pool",
-        summary_fr: "Clé 01, puis le bouton dans la pièce latérale gauche.",
-        summary_en: "Key 01, then the button in the left side room.",
-        steps_fr: &[
-            "Trouver la clé 01 dans la chambre.",
-            "Ouvrir la porte de la pièce latérale gauche.",
-            "Presser le bouton au mur pour neutraliser le bassin.",
-        ],
-        steps_en: &[
-            "Find Key 01 in the chamber.",
-            "Unlock the door in the left side room.",
-            "Press the wall button to disable the pool hazard.",
+        photo: "The Labyrinth Chamber 1 - Toxic pool.png",
+        steps: &[
+            Step {
+                fr: "Trouver la clé 01 dans la chambre.",
+                en: "Find Key 01 in the chamber.",
+                photo: "",
+                item: LABYRINTH_KEY_01,
+            },
+            Step {
+                fr: "Ouvrir la porte de la pièce latérale gauche.",
+                en: "Unlock the door in the left side room.",
+                photo: "Key 01 door.png",
+                item: "",
+            },
+            Step {
+                fr: "Presser le bouton au mur pour neutraliser le bassin.",
+                en: "Press the wall button to disable the pool hazard.",
+                photo: "Key 01 room.png",
+                item: "",
+            },
         ],
         items: &[(
             LABYRINTH_KEY_01,
@@ -213,22 +249,38 @@ const LABYRINTH_CHAMBERS: [LabyrinthChamber; 5] = [
             "Key 01",
             "https://raidsignal.com/items/key-01",
         )],
+        finds: &[],
     },
     LabyrinthChamber {
         number: 2,
         name_fr: "Vapeur",
         name_en: "Steam",
-        summary_fr: "Clé 02, puis récupérer et installer la roue de vanne.",
-        summary_en: "Key 02, then find and install the valve handwheel.",
-        steps_fr: &[
-            "Trouver la clé 02 et ouvrir la porte rouge.",
-            "Monter au 2e étage et récupérer la roue de vanne.",
-            "Installer la roue sur le tuyau près de la porte jaune au 1er étage.",
-        ],
-        steps_en: &[
-            "Find Key 02 and unlock the red door.",
-            "Go to the second floor and pick up the valve handwheel.",
-            "Fit it to the pipe beside the yellow door on the first floor.",
+        photo: "The Labyrinth Chamber 2 - Steam hazard.png",
+        steps: &[
+            Step {
+                fr: "Trouver la clé 02.",
+                en: "Find Key 02.",
+                photo: "",
+                item: LABYRINTH_KEY_02,
+            },
+            Step {
+                fr: "Ouvrir la porte rouge.",
+                en: "Unlock the red door.",
+                photo: "Key 02 door.png",
+                item: "",
+            },
+            Step {
+                fr: "Monter au 2e étage et récupérer la roue de vanne.",
+                en: "Go to the second floor and pick up the valve handwheel.",
+                photo: "Key 02 room.png",
+                item: "",
+            },
+            Step {
+                fr: "Installer la roue sur le tuyau près de la porte jaune au 1er étage.",
+                en: "Fit it to the pipe beside the yellow door on the first floor.",
+                photo: "",
+                item: LABYRINTH_VALVE,
+            },
         ],
         items: &[
             (
@@ -244,24 +296,70 @@ const LABYRINTH_CHAMBERS: [LabyrinthChamber; 5] = [
                 "https://raidsignal.com/items/valve-handwheel?mode=regular",
             ),
         ],
+        finds: &[
+            Find {
+                file: "Valve handwheel spawn 1.png",
+                fr: "Dans le coin, près de l'escalier",
+                en: "In the corner next to the stairs",
+            },
+            Find {
+                file: "Valve handwheel spawn 2.png",
+                fr: "Dans le conduit d'aération proche",
+                en: "Tucked in the close ventilation shaft",
+            },
+            Find {
+                file: "Valve handwheel spawn 3.png",
+                fr: "Sur l'étagère métallique",
+                en: "On the metal shelf",
+            },
+            Find {
+                file: "Valve handwheel spawn 4.png",
+                fr: "À côté des étagères métalliques empilées",
+                en: "Next to the stacked metal shelves",
+            },
+            Find {
+                file: "Valve handwheel spawn 5.png",
+                fr: "Sur le conduit d'aération du fond",
+                en: "On the far ventilation shaft",
+            },
+        ],
     },
     LabyrinthChamber {
         number: 3,
         name_fr: "Flammes",
         name_en: "Fire",
-        summary_fr: "Clé 03, chalumeau BBQ-S43, porte de départ, bouton électrique.",
-        summary_en: "Key 03, BBQ-S43, starting door, electrical button.",
-        steps_fr: &[
-            "Trouver la clé 03 et ouvrir la porte du fond.",
-            "Récupérer le chalumeau BBQ-S43 dans la pièce ouverte.",
-            "Couper la porte au départ avec le chalumeau.",
-            "Presser le bouton de l'armoire électrique.",
-        ],
-        steps_en: &[
-            "Find Key 03 and unlock the far door.",
-            "Pick up the BBQ-S43 torch in the room beyond.",
-            "Use it to cut the starting door.",
-            "Press the button on the electrical cabinet.",
+        photo: "The Labyrinth Chamber 3 - Fire hazard.png",
+        steps: &[
+            Step {
+                fr: "Trouver la clé 03.",
+                en: "Find Key 03.",
+                photo: "",
+                item: LABYRINTH_KEY_03,
+            },
+            Step {
+                fr: "Ouvrir la porte du fond.",
+                en: "Unlock the far door.",
+                photo: "Key 03 door.png",
+                item: "",
+            },
+            Step {
+                fr: "Récupérer le chalumeau BBQ-S43 dans la zone ouverte.",
+                en: "Pick up the BBQ-S43 torch in the area beyond.",
+                photo: "Key 03 room.png",
+                item: "",
+            },
+            Step {
+                fr: "Couper la porte au départ avec le chalumeau.",
+                en: "Use it to cut the starting door.",
+                photo: "",
+                item: LABYRINTH_TORCH,
+            },
+            Step {
+                fr: "Presser le bouton de l'armoire électrique.",
+                en: "Press the button on the electrical cabinet.",
+                photo: "",
+                item: "",
+            },
         ],
         items: &[
             (
@@ -277,24 +375,70 @@ const LABYRINTH_CHAMBERS: [LabyrinthChamber; 5] = [
                 "https://raidsignal.com/items/bbq-s43-gas-torch",
             ),
         ],
+        finds: &[
+            Find {
+                file: "Gas torch chamber 3 spawn 1.png",
+                fr: "Dans le pot de peinture, près de la porte",
+                en: "In the paint bucket next to the door",
+            },
+            Find {
+                file: "Gas torch chamber 3 spawn 2.png",
+                fr: "Derrière la grille, dans l'escalier",
+                en: "Behind the grate door in the staircase",
+            },
+            Find {
+                file: "Gas torch chamber 3 spawn 3.png",
+                fr: "Entre les caisses en bois",
+                en: "Between the wooden crates",
+            },
+            Find {
+                file: "Gas torch chamber 3 spawn 4.png",
+                fr: "Près de la poutre aux bougies",
+                en: "Next to the wooden beam with candles",
+            },
+            Find {
+                file: "Gas torch chamber 3 spawn 5.png",
+                fr: "Derrière la balance",
+                en: "Behind the scale",
+            },
+        ],
     },
     LabyrinthChamber {
         number: 4,
         name_fr: "Piège à fusil à pompe",
         name_en: "Shotgun trap",
-        summary_fr: "Clé 04, ramper jusqu'au levier, puis forcer la porte.",
-        summary_en: "Key 04, crawl to the lever, then breach the door.",
-        steps_fr: &[
-            "Trouver la clé 04 et ouvrir la deuxième porte.",
-            "Ramper dans la pièce adjacente.",
-            "Tirer le levier au mur, à gauche de la porte.",
-            "Forcer la porte pour sortir.",
-        ],
-        steps_en: &[
-            "Find Key 04 and unlock the second door.",
-            "Crawl into the connected room.",
-            "Pull the wall lever to the left of the door.",
-            "Breach the door to get out.",
+        photo: "The Labyrinth Chamber 4 - Shotgun trap.png",
+        steps: &[
+            Step {
+                fr: "Trouver la clé 04.",
+                en: "Find Key 04.",
+                photo: "",
+                item: LABYRINTH_KEY_04,
+            },
+            Step {
+                fr: "Ouvrir la deuxième porte.",
+                en: "Unlock the second door.",
+                photo: "Key 04 door.png",
+                item: "",
+            },
+            Step {
+                fr: "Ramper dans la pièce adjacente.",
+                en: "Crawl into the connected room.",
+                photo: "Key 04 room.png",
+                item: "",
+            },
+            Step {
+                fr: "Tirer le levier au mur, à gauche de la porte.",
+                en: "Pull the wall lever to the left of the door.",
+                photo: "",
+                item: "",
+            },
+            Step {
+                fr: "Forcer la porte pour sortir.",
+                en: "Breach the door to get out.",
+                photo: "",
+                item: "",
+            },
         ],
         items: &[(
             LABYRINTH_KEY_04,
@@ -302,22 +446,32 @@ const LABYRINTH_CHAMBERS: [LabyrinthChamber; 5] = [
             "Key 04",
             "https://raidsignal.com/items/key-04",
         )],
+        finds: &[],
     },
     LabyrinthChamber {
         number: 5,
         name_fr: "Flaque toxique",
         name_en: "Toxic puddle",
-        summary_fr: "Chalumeau BBQ-S43 dans la pièce droite, cadenas rond à gauche, levier.",
-        summary_en: "BBQ-S43 in the right room, round lock to the left, lever.",
-        steps_fr: &[
-            "Trouver le chalumeau BBQ-S43 dans la pièce de droite.",
-            "Couper le cadenas de la porte ronde dans la pièce de gauche.",
-            "Tirer le levier au mur.",
-        ],
-        steps_en: &[
-            "Find the BBQ-S43 torch in the room on the right.",
-            "Cut the padlock on the round door in the room on the left.",
-            "Pull the wall lever.",
+        photo: "The Labyrinth Chamber 5 - Toxic puddle.png",
+        steps: &[
+            Step {
+                fr: "Trouver le chalumeau BBQ-S43 dans la pièce de droite.",
+                en: "Find the BBQ-S43 torch in the room on the right.",
+                photo: "",
+                item: LABYRINTH_TORCH,
+            },
+            Step {
+                fr: "Couper le cadenas de la porte ronde dans la pièce de gauche.",
+                en: "Cut the padlock on the round door in the room on the left.",
+                photo: "",
+                item: "",
+            },
+            Step {
+                fr: "Tirer le levier au mur.",
+                en: "Pull the wall lever.",
+                photo: "",
+                item: "",
+            },
         ],
         items: &[(
             LABYRINTH_TORCH,
@@ -325,6 +479,33 @@ const LABYRINTH_CHAMBERS: [LabyrinthChamber; 5] = [
             "BBQ-S43 torch",
             "https://raidsignal.com/items/bbq-s43-gas-torch",
         )],
+        finds: &[
+            Find {
+                file: "Gas torch chamber 5 spawn 1.png",
+                fr: "Au sol à droite, en sortant du tunnel",
+                en: "On the ground to the right after leaving the tunnel",
+            },
+            Find {
+                file: "Gas torch chamber 5 spawn 2.png",
+                fr: "Au sol à droite, près de la poutre",
+                en: "Next to the wooden beam on the ground to the right",
+            },
+            Find {
+                file: "Gas torch chamber 5 spawn 3.png",
+                fr: "Entre les barils, sur les palettes",
+                en: "Between the barrels on the pallets",
+            },
+            Find {
+                file: "Gas torch chamber 5 spawn 4.png",
+                fr: "Au sol, à côté des barils sur les palettes",
+                en: "On the ground next to the barrels on the pallets",
+            },
+            Find {
+                file: "Gas torch chamber 5 spawn 5.png",
+                fr: "Dans un pot de peinture, au fond à gauche",
+                en: "Inside a paint bucket in the far left corner",
+            },
+        ],
     },
 ];
 
@@ -348,6 +529,8 @@ enum Shot<'a> {
     Door(&'a str),
     /// Extraction ou transit.
     Exit(&'a Marker),
+    /// Fichier du guide du Labyrinthe.
+    Guide(&'a str),
 }
 
 /// Sortie hors de la vue, repérée au bord de la carte.
@@ -1211,7 +1394,8 @@ impl MapFrame<'_> {
             _ => None,
         };
         let mut close = false;
-        let width = 340.0f32.min((bounds.width() - 24.0).max(200.0));
+        let mut clicked = None;
+        let width = 400.0f32.min((bounds.width() - 24.0).max(200.0));
         // Le cadenas d'une fenêtre verrouillée et le temps restant sont dans ce coin.
         let clock = self.clock_area(bounds).is_some();
         let top = if self.settings.locked || clock {
@@ -1243,44 +1427,48 @@ impl MapFrame<'_> {
                         });
                     });
                     ui.separator();
-                    let steps = match lang {
-                        Lang::Fr => guide.steps_fr,
-                        Lang::En => guide.steps_en,
-                    };
-                    for (index, step) in steps.iter().enumerate() {
-                        ui.label(format!("{}. {step}", index + 1));
-                    }
-                    ui.add_space(5.0);
-                    ui.label(
-                        RichText::new(tr(
-                            lang,
-                            "Points d'apparition possibles :",
-                            "Possible item spawn points:",
-                        ))
-                        .strong(),
-                    );
-                    if let Some(catalog) = &catalog {
-                        for (id, name_fr, name_en, reference) in guide.items {
-                            let spots = catalog.spawns(id).iter();
-                            let spots = spots.filter(|spot| spot.map == game.normalized_name);
-                            let spots = spots.map(|s| &s.pos);
-                            let count = labyrinth_points(game, spots, id, number).len();
-                            ui.label(format!(
-                                "{} · {} {}",
-                                tr(lang, name_fr, name_en),
-                                count,
-                                tr(lang, "points", "spots")
-                            ));
-                            ui.hyperlink_to(
-                                format!(
-                                    "{} — {}",
-                                    tr(lang, "Captures", "Screenshots"),
-                                    tr(lang, name_fr, name_en)
-                                ),
-                                reference,
+                    let room = bounds.height() - top - 60.0;
+                    egui::ScrollArea::vertical()
+                        .max_height(room.max(120.0))
+                        .show(ui, |ui| {
+                            let hero = (width - 24.0) * 9.0 / 16.0;
+                            clicked = self.chamber(ui, &mut map.tiles, game, guide, hero, true);
+                            ui.add_space(5.0);
+                            ui.label(
+                                RichText::new(tr(
+                                    lang,
+                                    "Points marqués sur la carte :",
+                                    "Spots marked on the map:",
+                                ))
+                                .strong(),
                             );
-                        }
-                        ui.label(
+                            if let Some(catalog) = &catalog {
+                                for (id, name_fr, name_en, reference) in guide.items {
+                                    let spots = catalog.spawns(id).iter();
+                                    let spots =
+                                        spots.filter(|spot| spot.map == game.normalized_name);
+                                    let spots = spots.map(|s| &s.pos);
+                                    let count = labyrinth_points(game, spots, id, number).len();
+                                    ui.label(format!(
+                                        "{} · {} {}",
+                                        tr(lang, name_fr, name_en),
+                                        count,
+                                        tr(lang, "points", "spots")
+                                    ));
+                                    // Les autres ont leurs photos juste au-dessus.
+                                    if matches!(*id, LABYRINTH_VALVE | LABYRINTH_TORCH) {
+                                        continue;
+                                    }
+                                    ui.hyperlink_to(
+                                        format!(
+                                            "{} — {}",
+                                            tr(lang, "Captures", "Screenshots"),
+                                            tr(lang, name_fr, name_en)
+                                        ),
+                                        reference,
+                                    );
+                                }
+                                ui.label(
                             RichText::new(tr(
                                 lang,
                                 "Repères issus des données de carte; apparitions non garanties.",
@@ -1289,28 +1477,196 @@ impl MapFrame<'_> {
                             .small()
                             .color(GREY),
                         );
-                    } else if let Some(Load::Failed(error)) = &catalog_state {
-                        ui.colored_label(GREY, error);
-                        if ui.button(tr(lang, "Réessayer", "Retry")).clicked() {
-                            self.shared.lock().catalog = None;
-                            self.load_labyrinth_catalog();
-                        }
-                    } else {
-                        ui.label(
-                            RichText::new(tr(
-                                lang,
-                                "Chargement des emplacements…",
-                                "Loading item locations…",
-                            ))
-                            .small()
-                            .color(GREY),
-                        );
-                    }
+                            } else if let Some(Load::Failed(error)) = &catalog_state {
+                                ui.colored_label(GREY, error);
+                                if ui.button(tr(lang, "Réessayer", "Retry")).clicked() {
+                                    self.shared.lock().catalog = None;
+                                    self.load_labyrinth_catalog();
+                                }
+                            } else {
+                                ui.label(
+                                    RichText::new(tr(
+                                        lang,
+                                        "Chargement des emplacements…",
+                                        "Loading item locations…",
+                                    ))
+                                    .small()
+                                    .color(GREY),
+                                );
+                            }
+                        });
                 });
             });
+        if let Some(image) = clicked {
+            let mut state = self.shared.lock();
+            state.picture = Some(image);
+            state.picture_key = None;
+        }
         if close {
             map.labyrinth_chamber = None;
         }
+    }
+
+    /// Chambre du Labyrinthe en images : la pièce, les étapes, puis où chercher l'objet. Renvoie la
+    /// photo cliquée.
+    fn chamber(
+        &self,
+        ui: &mut egui::Ui,
+        tiles: &mut Tiles,
+        game: &GameMap,
+        guide: &LabyrinthChamber,
+        hero: f32,
+        click: bool,
+    ) -> Option<WikiImage> {
+        const THUMB: Vec2 = Vec2::new(96.0, 54.0);
+        let lang = self.lang();
+        let sense = if click {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let mut clicked = None;
+        let mut picture = |ui: &mut egui::Ui, size: Vec2, file: &str, about: &str| {
+            let (rect, response) = ui.allocate_exact_size(size, sense);
+            ui.painter().rect_filled(rect, 0.0, theme::BLACK);
+            match self.photo(game, Shot::Guide(file)) {
+                Photo::Url(image, _) => {
+                    match tiles.image(&image.preview) {
+                        Image::Ready(texture, _) => lit(ui.painter(), rect, texture),
+                        Image::Loading => waiting(ui, rect, "…"),
+                        Image::Missing => waiting(ui, rect, "×"),
+                    }
+                    if click {
+                        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if response.on_hover_text(about).clicked() {
+                            let caption = about.to_owned();
+                            clicked = Some(WikiImage { caption, ..image });
+                        }
+                    }
+                }
+                Photo::Loading => waiting(ui, rect, "…"),
+                Photo::Missing | Photo::None => waiting(ui, rect, "×"),
+            }
+            rect
+        };
+        ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+        let width = ui.available_width();
+        if hero >= 60.0 {
+            let name = tr(lang, guide.name_fr, guide.name_en);
+            picture(ui, Vec2::new(width, hero), guide.photo, name);
+        }
+        let mut icons = Vec::new();
+        for (step, number) in guide.steps.iter().zip(1..) {
+            let text = tr(lang, step.fr, step.en);
+            ui.horizontal(|ui| {
+                if step.photo.is_empty() {
+                    // Même largeur que les photos, pour aligner les textes.
+                    let size = Vec2::new(THUMB.x, 30.0);
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    if !step.item.is_empty() {
+                        icons.push((rect, step.item));
+                    }
+                } else {
+                    picture(ui, THUMB, step.photo, text);
+                }
+                ui.label(
+                    RichText::new(number.to_string())
+                        .font(theme::heavy(17.0))
+                        .color(theme::GOLD),
+                );
+                ui.add(
+                    egui::Label::new(RichText::new(text).size(13.0).color(theme::BRIGHT)).wrap(),
+                );
+            });
+        }
+        if let Some((_, name_fr, name_en, _)) =
+            guide.items.last().filter(|_| !guide.finds.is_empty())
+        {
+            let place = tr(lang, "un de ces endroits", "one of these places");
+            let text = format!("{}\u{a0}: {place}", tr(lang, name_fr, name_en));
+            ui.add_space(2.0);
+            ui.label(RichText::new(text).size(12.5).color(theme::GOLD));
+            // Tous sur une ligne au survol ; plus grands, et nommés, une fois la fiche ouverte.
+            let columns = if click { 2 } else { guide.finds.len() };
+            let side = (width - 4.0 * (columns - 1) as f32) / columns as f32;
+            for row in guide.finds.chunks(columns) {
+                ui.horizontal_top(|ui| {
+                    for find in row {
+                        let about = tr(lang, find.fr, find.en);
+                        ui.vertical(|ui| {
+                            ui.set_width(side);
+                            picture(ui, Vec2::new(side, side * 9.0 / 16.0), find.file, about);
+                            if click {
+                                let text = RichText::new(about).size(11.5).color(theme::BONE);
+                                ui.add(egui::Label::new(text).wrap());
+                            }
+                        });
+                    }
+                });
+            }
+        }
+        for (rect, item) in icons {
+            if let Some(texture) = tiles.icon(item) {
+                let square =
+                    egui::Rect::from_center_size(rect.center(), Vec2::splat(rect.height()));
+                ui.painter().image(texture, square, WHOLE, Color32::WHITE);
+            }
+        }
+        let credit = tr(
+            lang,
+            "Photos éclaircies : wiki, CC BY-NC-SA",
+            "Brightened photos: wiki, CC BY-NC-SA",
+        );
+        ui.label(RichText::new(credit).size(10.5).color(GREY));
+        clicked
+    }
+
+    /// La même chose au survol, tenue dans la fenêtre : la grande photo prend la place qui reste.
+    fn chamber_tooltip(
+        &self,
+        ctx: &egui::Context,
+        bounds: egui::Rect,
+        hit: &Hit,
+        guide: &LabyrinthChamber,
+        game: &GameMap,
+        tiles: &mut Tiles,
+    ) {
+        let width = 400f32.min(bounds.width() - 24.0);
+        let steps = guide.steps.iter();
+        let steps: f32 = steps
+            .map(|s| if s.photo.is_empty() { 34.0 } else { 58.0 })
+            .sum();
+        let finds = if guide.finds.is_empty() {
+            0.0
+        } else {
+            26.0 + width / 5.0 * 9.0 / 16.0
+        };
+        let hero = (bounds.height() - steps - finds - 110.0).min(width * 9.0 / 16.0);
+        // Du côté où il reste de la place, sans couvrir le point survolé.
+        let beside = hit.at.x + 16.0 + width + 14.0;
+        let left = if beside < bounds.right() {
+            hit.at.x + 16.0
+        } else {
+            hit.at.x - 30.0 - width
+        };
+        egui::Area::new(egui::Id::unique("chamber-tooltip"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .constrain_to(bounds)
+            .fixed_pos(Pos2::new(left, hit.at.y - 60.0))
+            .show(ctx, |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(width - 14.0);
+                    ui.label(theme::title(&hit.title, 15.0));
+                    self.chamber(ui, tiles, game, guide, hero, false);
+                    let hint = tr(
+                        self.lang(),
+                        "Cliquer pour garder la fiche et agrandir les photos",
+                        "Click to keep this sheet and enlarge the photos",
+                    );
+                    ui.label(RichText::new(hint).size(11.5).color(GREY));
+                });
+            });
     }
 
     /// Cadre la carte sur la porte de la clé épinglée, à défaut sur les points d'apparition.
@@ -1581,6 +1937,7 @@ impl MapFrame<'_> {
         let (place, wanted) = match shot {
             Shot::Cache(name) => (caches_key(map), name),
             Shot::Door(key) => (doors_key(map), key),
+            Shot::Guide(file) => (GUIDE.to_owned(), file),
             Shot::Exit(marker) => {
                 return match self.exit_pages(map) {
                     Load::Loading => Photo::Loading,
@@ -1609,6 +1966,7 @@ impl MapFrame<'_> {
                 let cache = self.cache.to_owned();
                 match shot {
                     Shot::Cache(_) => self.shared.load_caches(map, cache, done),
+                    Shot::Guide(_) => self.shared.load_named(GUIDE, guide_files(), cache, done),
                     Shot::Door(_) | Shot::Exit(_) => {
                         let locks = game.markers.iter().filter(|m| m.kind == Kind::Lock);
                         let key = |m: &Marker| Some((m.key.clone(), m.names.first()?.clone()));
@@ -2166,6 +2524,7 @@ impl MapFrame<'_> {
             {
                 map.labyrinth_chamber = Some(chamber);
                 self.load_labyrinth_catalog();
+                self.retry(GUIDE);
             }
             if let Some(Photo::Url(image, _)) = &photo {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2184,7 +2543,17 @@ impl MapFrame<'_> {
                 }
             }
             // Elle cacherait la photo ouverte.
-            if self.shared.lock().picture.is_none() {
+            let chamber = hit.labyrinth_chamber;
+            let guide = LABYRINTH_CHAMBERS
+                .iter()
+                .find(|c| chamber == Some(c.number));
+            let picture = self.shared.lock().picture.is_some();
+            if let Some(guide) = guide {
+                // Déjà ouverte à côté.
+                if !picture && map.labyrinth_chamber != chamber {
+                    self.chamber_tooltip(ui.ctx(), rect, hit, guide, game, &mut map.tiles);
+                }
+            } else if !picture {
                 let about = About {
                     photo,
                     facts,
@@ -2773,26 +3142,7 @@ impl MapFrame<'_> {
                 chamber,
                 tr(self.lang(), guide.name_fr, guide.name_en)
             );
-            let summary = tr(self.lang(), guide.summary_fr, guide.summary_en).to_owned();
-            let hint = tr(
-                self.lang(),
-                "Cliquer pour afficher les étapes et les points possibles.",
-                "Click to see the steps and possible item locations.",
-            )
-            .to_owned();
-            let steps = match self.lang() {
-                Lang::Fr => guide.steps_fr,
-                Lang::En => guide.steps_en,
-            };
-            let mut lines = vec![summary];
-            lines.extend(
-                steps
-                    .iter()
-                    .enumerate()
-                    .map(|(index, step)| format!("{}. {step}", index + 1)),
-            );
-            lines.push(hint);
-            (title, lines)
+            (title, Vec::new())
         } else if marker.name.is_empty() {
             (kind, vec![])
         } else {
@@ -3405,6 +3755,22 @@ fn tooltip(
     });
 }
 
+const WHOLE: egui::Rect = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+
+/// Photo deux fois plus claire : celles du Labyrinthe sont presque noires. La seconde couche
+/// s'ajoute à la première, son opacité étant nulle.
+fn lit(painter: &egui::Painter, rect: egui::Rect, texture: egui::TextureId) {
+    let more = Color32::from_rgba_premultiplied(255, 255, 255, 0);
+    painter.image(texture, rect, WHOLE, Color32::WHITE);
+    painter.image(texture, rect, WHOLE, more);
+}
+
+fn waiting(ui: &egui::Ui, rect: egui::Rect, text: &str) {
+    let font = FontId::proportional(14.0);
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, text, font, GREY);
+}
+
 /// Photo du wiki dans une infobulle, assez petite pour rester entière dans la fenêtre.
 fn wiki_photo(
     ui: &mut egui::Ui,
@@ -3765,6 +4131,18 @@ mod tests {
         // Sans l'une des portes, rien n'est affirmé.
         game.markers.remove(0);
         assert_eq!(chambers(&game), [None; 5]);
+    }
+
+    #[test]
+    fn guide_photos_fit_one_request() {
+        let mut files = guide_files();
+        let count = files.len();
+        files.sort_unstable();
+        files.dedup();
+        assert!(
+            count == files.len() && (20..=50).contains(&count),
+            "{count}"
+        );
     }
 
     #[test]
