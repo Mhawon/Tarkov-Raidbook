@@ -216,6 +216,20 @@ La capture va ensuite à la corbeille. Seules sont concernées celles prises pen
 
 Une capture prise dans la zone d'un lieu à visiter valide cet objectif, si la quête est prise et la partie en cours. Un bouton « Annuler », dans le tableau de bord, permet de revenir en arrière. S'il faut aussi s'extraire, ou tout faire en une partie, l'objectif attend la fin de la partie. Réglable dans « Suivi automatique ».
 
+### Temps de trajet
+
+Au survol d'une sortie ou d'un point de quête : la distance, puis le temps estimé en marche et en course, d'après la dernière position. Pour une sortie, si le temps restant de la partie a été lu, un avertissement s'affiche quand elle est trop loin ou qu'il resterait moins de trois minutes.
+
+La vitesse se mesure une fois par mode de jeu, dans « Réglages », « Trajets » : cliquer sur « Mesurer », puis suivre ce qu'affiche la carte, en bas à droite. Il faut deux captures du jeu en marchant, puis deux en courant, en ligne droite et sur terrain plat. La Force, le poids et l'équipement du moment sont ainsi compris dans la mesure.
+
+- **Force** : à régler avant de mesurer. Montée ensuite, elle accélère les estimations sans refaire la mesure.
+- **Endurance** : ne change pas la vitesse, mais la durée d'une course. À bout de souffle, l'estimation compte la marche nécessaire pour récupérer.
+- **Marge pour les détours** : les distances sont à vol d'oiseau, 30 % leur sont ajoutés par défaut.
+
+Ce sont des estimations : relief, blessures et surcharge ne sont pas comptés.
+
+### Sorties sur la carte
+
 Chaque extraction ou transit a son icône : porte, double flèche pour un transit, véhicule, train, fusée verte, ou deux personnages quand il faut un PMC et un Scav. Au survol : nom complet, distance si la position est connue, conditions (prix, clé, équipement interdit…) et photo du lieu, d'après le wiki. Un clic agrandit la photo.
 
 Les sorties affichées mais hors de la vue sont signalées au bord de la carte par leur icône, dans leur direction, avec leur distance si la position est connue. Un clic sur le repère y amène la carte.

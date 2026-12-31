@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tmo_core::{Filter, GameMode, Kind, Lang, Loot};
+use tmo_core::{Filter, GameMode, Kind, Lang, Loot, Pace};
 
 pub const DEFAULT_POSITION: [f32; 2] = [60.0, 60.0];
 pub const DEFAULT_SIZE: [f32; 2] = [1000.0, 700.0];
@@ -76,6 +76,9 @@ pub struct Settings {
     pub follow: bool,
     /// Puis mettre la capture à la corbeille.
     pub clean_shots: bool,
+    /// Vitesse et compétences du personnage de chaque mode, pour les temps de trajet.
+    pub pace_pvp: Pace,
+    pub pace_pve: Pace,
     /// Lire à l'écran, en début de partie, la liste des extractions.
     pub read_exits: bool,
     /// Lire les écrans de fin de partie.
@@ -161,6 +164,8 @@ impl Default for Settings {
             quest_news: true,
             follow: true,
             clean_shots: true,
+            pace_pvp: Pace::default(),
+            pace_pve: Pace::default(),
             read_exits: true,
             read_end: true,
             read_hideout: true,
@@ -211,6 +216,20 @@ fn default_always_on_top() -> bool {
 }
 
 impl Settings {
+    pub fn pace(&self) -> &Pace {
+        match self.mode {
+            GameMode::Regular => &self.pace_pvp,
+            GameMode::Pve => &self.pace_pve,
+        }
+    }
+
+    pub fn pace_mut(&mut self) -> &mut Pace {
+        match self.mode {
+            GameMode::Regular => &mut self.pace_pvp,
+            GameMode::Pve => &mut self.pace_pve,
+        }
+    }
+
     pub fn token(&self) -> &str {
         match self.mode {
             GameMode::Regular => self.token_pvp.trim(),

@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tmo_core::Pos;
 
@@ -117,6 +117,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
                 }
                 // Prise dans les menus, sans position : elle reste où elle est.
                 if let Some((pos, facing)) = parse(&name) {
+                    shared.lock().measure_shot(&pos, taken(&file));
                     shared.visit(&pos);
                     add(shared, pos, facing);
                     shared.locate_notices();
@@ -147,6 +148,13 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         });
         std::thread::sleep(PERIOD);
     }
+}
+
+/// Heure de la capture. Celle du fichier, bien plus précise que notre passage dans le dossier.
+fn taken(file: &Path) -> SystemTime {
+    let facts = std::fs::metadata(file);
+    let time = facts.and_then(|f| f.created().or_else(|_| f.modified()));
+    time.unwrap_or_else(|_| SystemTime::now())
 }
 
 fn add(shared: &Shared, pos: Pos, facing: [f64; 2]) {

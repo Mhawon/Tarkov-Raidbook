@@ -26,6 +26,7 @@ use crate::quest_card::{
     quest_color, quest_suffix, trader_icon,
 };
 use crate::settings::{DEFAULT_POSITION, DEFAULT_SIZE, Settings, Style};
+use crate::settings_page::measure_text;
 use crate::state::{ExitScan, Exits, Focus, Load, Page, Pin, Shared, Wiki, caches_key, doors_key};
 use crate::text::{floor_name, kind_name, kind_short, loot_name, tr};
 use crate::theme;
@@ -112,6 +113,8 @@ struct Hit<'a> {
     what: Option<What>,
     /// Chambre du Labyrinth associée à un spawn PMC.
     labyrinth_chamber: Option<u8>,
+    /// Distance d'un point de quête, si la position est connue.
+    meters: Option<f64>,
 }
 
 const LABYRINTH: &str = "the-labyrinth";
@@ -1745,6 +1748,7 @@ impl MapFrame<'_> {
                 photo: None,
                 what: None,
                 labyrinth_chamber: None,
+                meters: None,
             });
         }
     }
@@ -1798,6 +1802,7 @@ impl MapFrame<'_> {
             photo: container.photo.map(Shot::Cache),
             what: Some(What::Loot(container.loot)),
             labyrinth_chamber: None,
+            meters: None,
         })
     }
 
@@ -1905,10 +1910,7 @@ impl MapFrame<'_> {
         let lang = self.lang();
         let mut lines = Vec::new();
         if let Some(meters) = meters {
-            lines.push((
-                format!("{} {meters:.0} m", tr(lang, "À", "At")),
-                theme::BRIGHT,
-            ));
+            lines.extend(self.travel(meters, true));
         }
         if let Load::Ready(pages) = self.exit_pages(&game.normalized_name)
             && let Some(page) = exit_page(&pages, marker)
@@ -1922,13 +1924,62 @@ impl MapFrame<'_> {
         lines
     }
 
+    /// Distance, temps de trajet estimés et, pour une sortie, ce qu'il resterait de la partie.
+    fn travel(&self, meters: f64, exit: bool) -> Vec<(String, Color32)> {
+        let lang = self.lang();
+        let pace = self.settings.pace();
+        let (walk, run) = (pace.walking(meters), pace.running(meters));
+        let mut text = format!("{} {meters:.0} m", tr(lang, "À", "At"));
+        let named = [
+            (walk, tr(lang, "marche", "walk")),
+            (run, tr(lang, "course", "run")),
+        ];
+        for (time, name) in named {
+            if let Some(time) = time {
+                text.push_str(&format!(" · {name} ≈ {}", about_time(time)));
+            }
+        }
+        let mut lines = vec![(text, theme::BRIGHT)];
+        let age = self.trail.last().map_or(0, |f| f.at.elapsed().as_secs());
+        if age >= 60 {
+            let minutes = age / 60;
+            let text = match lang {
+                Lang::Fr => format!("D'après une position d'il y a {minutes} min"),
+                Lang::En => format!("From a position {minutes} min old"),
+            };
+            lines.push((text, GREY));
+        }
+        let left = self
+            .raid_end
+            .map(|end| end.saturating_duration_since(Instant::now()));
+        if exit && let (Some(left), Some(time)) = (left, run.or(walk)) {
+            let spare = left.as_secs_f64() - time;
+            if spare < 0.0 {
+                let text = tr(
+                    lang,
+                    "Trop loin pour le temps restant",
+                    "Too far for the time left",
+                );
+                lines.push((text.to_owned(), theme::RED));
+            } else if spare < 180.0 {
+                let text = tr(lang, "Temps restant à l'arrivée :", "Time left on arrival:");
+                lines.push((format!("{text} ≈ {}", about_time(spare)), theme::GOLD));
+            }
+        }
+        lines
+    }
+
     /// Mètres entre la dernière position connue et une sortie.
     fn meters_to(&self, game: &GameMap, marker: &Marker) -> Option<f64> {
+        self.meters_from(game, &marker.pos)
+    }
+
+    fn meters_from(&self, game: &GameMap, to: &Pos) -> Option<f64> {
         let here = self
             .trail
             .last()
             .filter(|f| f.map == game.normalized_name)?;
-        Some((here.pos.x - marker.pos.x).hypot(here.pos.z - marker.pos.z))
+        Some((here.pos.x - to.x).hypot(here.pos.z - to.z))
     }
 
     /// Photo d'une cache ou d'une porte, d'après la liste du wiki, demandée la première fois.
@@ -1993,6 +2044,7 @@ impl MapFrame<'_> {
             .show(ctx, |ui| {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                self.measure_status(ui);
                 self.exit_status(ui, game);
                 if let Some(pin) = self.pin {
                     let text = tr(lang, "Retirer", "Remove");
@@ -2513,7 +2565,7 @@ impl MapFrame<'_> {
                 Some(Shot::Exit(marker)) => {
                     self.exit_facts(game, marker, self.meters_to(game, marker))
                 }
-                _ => Vec::new(),
+                _ => hit.meters.map_or(Vec::new(), |m| self.travel(m, false)),
             };
             let key = match hit.photo {
                 Some(Shot::Door(key)) => Some(key),
@@ -2850,6 +2902,28 @@ impl MapFrame<'_> {
         }
     }
 
+    /// Mesure de la vitesse, lancée depuis les réglages : quoi faire maintenant.
+    fn measure_status(&self, ui: &mut egui::Ui) {
+        let Some(measure) = self.shared.lock().measure.clone() else {
+            return;
+        };
+        let lang = self.lang();
+        let (text, color) = measure_text(lang, &measure);
+        theme::glass_frame().show(ui, |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                let hint = tr(lang, "Fermer", "Dismiss");
+                if cross(ui).on_hover_text(hint).clicked() {
+                    self.shared.lock().measure = None;
+                    self.repaint.request_repaint();
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    let text = RichText::new(text).size(11.5).color(color);
+                    ui.add(egui::Label::new(text).wrap());
+                });
+            });
+        });
+    }
+
     /// Où en est la lecture des extractions, et de quoi les remontrer toutes.
     fn exit_status(&self, ui: &mut egui::Ui, game: &GameMap) {
         let lang = self.lang();
@@ -3159,6 +3233,7 @@ impl MapFrame<'_> {
             photo,
             what: Some(What::Kind(marker.kind, door.then(|| marker.key.clone()))),
             labyrinth_chamber: chamber,
+            meters: None,
         }
     }
 
@@ -3259,6 +3334,7 @@ impl MapFrame<'_> {
             photo: None,
             what: Some(What::Boss(marker.key.clone())),
             labyrinth_chamber: None,
+            meters: None,
         }
     }
 
@@ -3360,6 +3436,7 @@ impl MapFrame<'_> {
                     photo: None,
                     what: None,
                     labyrinth_chamber: None,
+                    meters: self.meters_from(game, &place.pos),
                 });
             }
         }
@@ -3912,6 +3989,16 @@ fn floors_area(ctx: &egui::Context, rect: egui::Rect, config: &MapConfig) -> Opt
     ))
 }
 
+/// « 45 s », « 1 min 20 » : une estimation, à cinq secondes près.
+fn about_time(seconds: f64) -> String {
+    let seconds = (seconds / 5.0).ceil().max(1.0) as u64 * 5;
+    match (seconds / 60, seconds % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s:02}"),
+    }
+}
+
 /// « 38:24 », ou « 1:02:05 ».
 fn time_left(left: Duration) -> String {
     let seconds = left.as_secs();
@@ -4131,6 +4218,12 @@ mod tests {
         // Sans l'une des portes, rien n'est affirmé.
         game.markers.remove(0);
         assert_eq!(chambers(&game), [None; 5]);
+    }
+
+    #[test]
+    fn estimated_times_are_rounded() {
+        let shown = [0.0, 41.0, 58.0, 80.0, 121.0].map(about_time);
+        assert_eq!(shown, ["5 s", "45 s", "1 min", "1 min 20", "2 min 05"]);
     }
 
     #[test]
