@@ -274,7 +274,10 @@ impl Profile {
             let record = self.story.entry(twin.unwrap_or_else(|| id.clone()));
             let record = record.or_default();
             record.name.clone_from(&seen.name);
-            record.done = seen.done;
+            // Sinon un chapitre terminé redeviendrait en cours.
+            if seen.sure {
+                record.done = seen.done;
+            }
             record.merge(&seen.steps);
         }
     }

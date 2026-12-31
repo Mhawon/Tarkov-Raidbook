@@ -78,6 +78,7 @@ impl Reading {
             name.clone_into(&mut record.name);
         }
         record.done = done.unwrap_or(record.done);
+        record.sure |= done.is_some();
         record.merge(steps);
     }
 
@@ -429,6 +430,29 @@ mod tests {
             names: names.iter().map(|n| (*n).to_owned()).collect(),
             ..Quest::default()
         }
+    }
+
+    #[test]
+    fn a_chapter_keeps_its_state_when_it_was_not_recognized() {
+        let step = StoryStep {
+            text: "Parlez à Skier".into(),
+            ..StoryStep::default()
+        };
+        let mut profile = Profile::default();
+        let mut read = |done| {
+            let mut reading = Reading::default();
+            reading.chapter("Excursion", done, std::slice::from_ref(&step));
+            profile.add_story(&reading.story);
+            // Tel qu'il sera relu au prochain lancement.
+            let saved = serde_json::to_string(&profile).unwrap();
+            profile = serde_json::from_str(&saved).unwrap();
+            assert_eq!(profile.story["tour"].steps.len(), 1);
+            profile.story["tour"].done
+        };
+        assert!(!read(None));
+        assert!(read(Some(true)));
+        assert!(read(None));
+        assert!(!read(Some(false)));
     }
 
     #[test]
