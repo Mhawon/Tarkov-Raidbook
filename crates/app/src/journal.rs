@@ -834,6 +834,9 @@ impl Session {
                 state.start_raid_at(at);
                 if state.exits.is_none() {
                     state.scan_exits(STARTED_SCAN);
+                } else if state.raid_end.is_none() {
+                    // La liste a été lue pendant le compte à rebours, le minuteur à l'arrêt.
+                    state.scan_clock(STARTED_SCAN);
                 }
             }
             Event::Transit => state.resume_raid(),

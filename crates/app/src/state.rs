@@ -287,6 +287,10 @@ pub struct State {
     pub prices: Prices,
     pub market: Market,
     pub exit_scan: ExitScan,
+    /// Lecture du temps restant, jusque-là.
+    pub clock_scan: Option<Instant>,
+    /// Fin de la partie, d'après le minuteur du jeu.
+    pub raid_end: Option<Instant>,
     pub exits: Option<Exits>,
     /// Montrer quand même toutes les extractions.
     pub all_exits: bool,
@@ -735,12 +739,22 @@ impl State {
         self.exits = None;
         self.all_exits = false;
         self.exit_scan = ExitScan::Off;
+        self.clock_scan = None;
+        self.raid_end = None;
     }
 
     /// Cherche la liste des extractions à l'écran pendant ce temps.
     pub fn scan_exits(&mut self, time: Duration) {
         if self.settings.read_exits {
             self.exit_scan = ExitScan::Until(Instant::now() + time);
+        }
+        self.scan_clock(time);
+    }
+
+    /// Cherche seulement le temps restant.
+    pub fn scan_clock(&mut self, time: Duration) {
+        if self.settings.read_exits {
+            self.clock_scan = Some(Instant::now() + time);
         }
     }
 }
@@ -797,6 +811,8 @@ impl Shared {
             prices: Prices::default(),
             market: Market::default(),
             exit_scan: ExitScan::Off,
+            clock_scan: None,
+            raid_end: None,
             exits: None,
             all_exits: false,
             resync: false,

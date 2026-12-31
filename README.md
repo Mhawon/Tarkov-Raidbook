@@ -14,7 +14,7 @@ The tool does not touch the game: no memory reading, no injection. It reads the 
 - **Quests**: by trader or by map, with objectives, location pictures, items to bring, rewards and the prerequisite tree.
 - **Story**: chapters and their steps, read from the screen as you open each chapter in the game, with the wiki guide.
 - **Automatic tracking**: quests you accept, hand in or fail are picked up from the game's logs, and completed steps from its on-screen notifications. What needed an extraction is completed or not from the end of raid screen. The map never asks anything: doubts are left to the raid summary. Out of raid, a short summary shows each quest you take or hand in.
-- **Extracts for this raid**: the list shown by the game is read from the screen, and only those stay on the map.
+- **Extracts for this raid**: the list shown by the game is read from the screen, and only those stay on the map, along with the time left.
 - **Raid summary**: PMC or Scav is detected, and the game's end screens are read: outcome, kills, experience, statistics. Every raid goes into a history with your survival rate.
 - **Position**: press the game's own screenshot key to see where you are, which way you face and your trail.
 - **Right click**: on a quest, a map marker, an item or a raid, a menu holds the less common actions (show only one quest, hide it, its tree, its wiki page…).

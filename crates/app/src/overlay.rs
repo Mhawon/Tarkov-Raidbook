@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, RichText, Sense, Shape,
@@ -501,11 +502,13 @@ impl Overlay {
             self.shared.lock().visible = false;
             wake(&ctx);
         }
-        let (exits, all_exits, exit_scan, side) = {
+        let (exits, all_exits, exit_scan, side, raid_end) = {
             let state = self.shared.lock();
             let raid = state.raid.and(state.raid_map.clone());
             let side = state.side().zip(raid);
-            (state.exits.clone(), state.all_exits, state.exit_scan, side)
+            let exits = state.exits.clone();
+            let (scan, end) = (state.exit_scan, state.raid_end);
+            (exits, state.all_exits, scan, side, end)
         };
         let before = settings.clone();
         ctx.send_viewport_cmd_if_changed(settings.passthrough());
@@ -567,6 +570,7 @@ impl Overlay {
             exits: exits.as_ref(),
             all_exits,
             exit_scan,
+            raid_end,
             side,
         };
         let current = data.as_deref().and_then(|data| {
@@ -648,6 +652,8 @@ struct MapFrame<'a> {
     /// Camp du joueur, et carte de la partie.
     side: Option<(Side, String)>,
     exit_scan: ExitScan,
+    /// Fin de la partie, si le minuteur du jeu a été lu.
+    raid_end: Option<Instant>,
 }
 
 impl<'a> MapFrame<'a> {
@@ -1095,6 +1101,7 @@ impl MapFrame<'_> {
         }
         let selected = map.selected.clone();
         self.map(ui, map, game, config, &quests);
+        self.clock(ui, rect);
         if !self.settings.passthrough() {
             self.labyrinth_guide(ui.ctx(), rect, map, game);
         }
@@ -1205,8 +1212,13 @@ impl MapFrame<'_> {
         };
         let mut close = false;
         let width = 340.0f32.min((bounds.width() - 24.0).max(200.0));
-        // Verrouillée, la fenêtre a son cadenas dans ce coin.
-        let top = if self.settings.locked { 52.0 } else { 12.0 };
+        // Le cadenas d'une fenêtre verrouillée et le temps restant sont dans ce coin.
+        let clock = self.clock_area(bounds).is_some();
+        let top = if self.settings.locked || clock {
+            52.0
+        } else {
+            12.0
+        };
         egui::Area::new(egui::Id::unique("labyrinth-chamber-guide"))
             .order(egui::Order::Foreground)
             .fixed_pos(Pos2::new(bounds.right() - width - 12.0, bounds.top() + top))
@@ -1736,7 +1748,7 @@ impl MapFrame<'_> {
             .fixed_pos(rect.min + Vec2::splat(10.0))
             .constrain_to(rect);
         area.show(ctx, |ui| {
-            // La place à droite est réservée aux étages.
+            // La place à droite est réservée au temps restant.
             ui.set_max_width((rect.width() - 200.0).max(134.0));
             let size = if rect.width() < 430.0 { 28.0 } else { 40.0 };
             self.needs(ui, map, quests, size);
@@ -2324,13 +2336,9 @@ impl MapFrame<'_> {
             let ids = ["map-corner", "map-status"].map(egui::Id::unique);
             let areas = ids.map(|id| painter.ctx().memory(|m| m.area_rect(id)));
             panels.extend(areas.into_iter().flatten());
-            let floors = config.floors().len();
-            if floors > 1 {
-                let size = Vec2::new(140.0, floors as f32 * 29.0 + 10.0);
-                let corner = rect.right_top() - Vec2::new(size.x, 0.0);
-                panels.push(egui::Rect::from_min_size(corner, size));
-            }
+            panels.extend(floors_area(painter.ctx(), rect, config));
         }
+        panels.extend(self.clock_area(rect));
         let mut exits = Vec::new();
         for marker in game.markers.iter().filter(|m| is_exit(m.kind)) {
             if !self.is_shown(marker, game) {
@@ -2592,35 +2600,76 @@ impl MapFrame<'_> {
         }
     }
 
-    /// Boutons d'étage, le plus haut en haut.
+    /// Boutons d'étage, le plus haut en haut, en bas à droite de la carte.
     fn floors(&self, ui: &mut egui::Ui, rect: egui::Rect, map: &mut MapUi, config: &MapConfig) {
+        let Some(area) = floors_area(ui.ctx(), rect, config) else {
+            return;
+        };
+        let mut button = |ui: &mut egui::Ui, floor: Option<usize>| {
+            let name = match floor {
+                Some(i) => floor_name(self.lang(), Some(&config.layers[i].name)),
+                None => floor_name(self.lang(), config.base_label.as_deref()),
+            };
+            let button = egui::Button::new(name).selected(map.layer == floor);
+            if ui.add(button).clicked() {
+                map.layer = floor;
+            }
+        };
         let floors = config.floors();
-        if floors.len() < 2 {
+        let fits = area.height() >= floors.len() as f32 * FLOOR;
+        let builder = egui::UiBuilder::new().max_rect(area);
+        if fits {
+            // Posés sur le bas, le plus bas d'abord.
+            let layout = Layout::bottom_up(Align::Max);
+            let mut ui = ui.new_child(builder.layout(layout));
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for floor in floors {
+                button(&mut ui, floor);
+            }
             return;
         }
-        // Sous le cadenas.
-        let top = if self.settings.locked { 30.0 } else { 0.0 };
-        let height = floors.len() as f32 * 25.0 + 12.0;
-        let area = egui::Rect::from_min_size(
-            Pos2::new(rect.right() - 178.0, rect.top() + 10.0 + top),
-            Vec2::new(168.0, height.min(rect.height() - 20.0 - top)),
-        );
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        let mut child = ui.new_child(builder);
         egui::ScrollArea::vertical().show(&mut child, |ui| {
             ui.with_layout(Layout::top_down(Align::Max), |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 for floor in floors.into_iter().rev() {
-                    let name = match floor {
-                        Some(i) => floor_name(self.lang(), Some(&config.layers[i].name)),
-                        None => floor_name(self.lang(), config.base_label.as_deref()),
-                    };
-                    let button = egui::Button::new(name).selected(map.layer == floor);
-                    if ui.add(button).clicked() {
-                        map.layer = floor;
-                    }
+                    button(ui, floor);
                 }
             });
         });
+    }
+
+    /// Temps restant de la partie, en haut à droite. Montré aussi quand la souris traverse.
+    fn clock(&self, ui: &egui::Ui, rect: egui::Rect) {
+        let (Some(end), Some(area)) = (self.raid_end, self.clock_area(rect)) else {
+            return;
+        };
+        let left = end.saturating_duration_since(Instant::now());
+        let color = match left.as_secs() {
+            0..300 => theme::RED,
+            300..600 => theme::GOLD,
+            _ => theme::BRIGHT,
+        };
+        let painter = ui.painter();
+        painter.rect_filled(area, 0.0, theme::glass());
+        let edge = egui::Rect::from_min_max(area.min, Pos2::new(area.left() + 2.0, area.bottom()));
+        painter.rect_filled(edge, 0.0, color);
+        let font = theme::heavy(19.0);
+        let text = time_left(left);
+        painter.text(area.center(), Align2::CENTER_CENTER, text, font, color);
+        // À la prochaine seconde.
+        let next = Duration::from_millis(u64::from(left.subsec_millis()) + 5);
+        ui.ctx().request_repaint_after(next);
+    }
+
+    fn clock_area(&self, rect: egui::Rect) -> Option<egui::Rect> {
+        self.raid_end.filter(|end| *end > Instant::now())?;
+        // À gauche du cadenas, quand il est là.
+        let padlock = self.settings.locked && !self.settings.click_through;
+        let right = if padlock { 42.0 } else { 10.0 };
+        let size = Vec2::new(82.0, 30.0);
+        let corner = rect.right_top() + Vec2::new(-right - size.x, 10.0);
+        Some(egui::Rect::from_min_size(corner, size))
     }
 
     fn labels(
@@ -3476,7 +3525,38 @@ impl LootIcons {
     }
 }
 
-/// Fenêtre verrouillée : le cadenas, en haut à droite, est tout ce qui reste de la barre.
+/// Hauteur d'un bouton d'étage, espace compris.
+const FLOOR: f32 = 26.0;
+
+/// Place des boutons d'étage : en bas à droite, au-dessus de ce qui s'y affiche déjà.
+fn floors_area(ctx: &egui::Context, rect: egui::Rect, config: &MapConfig) -> Option<egui::Rect> {
+    let count = config.floors().len();
+    if count < 2 {
+        return None;
+    }
+    let status = ctx.memory(|m| m.area_rect(egui::Id::unique("map-status")));
+    let bottom = status.map_or(rect.bottom(), |r| r.top() - 6.0);
+    // Au-dessus du crédit de la carte ; sous le temps restant.
+    let bottom = bottom.min(rect.bottom() - 24.0);
+    let top = (bottom - count as f32 * FLOOR).max(rect.top() + 48.0);
+    let min = Pos2::new(rect.right() - 178.0, top.min(bottom));
+    Some(egui::Rect::from_min_max(
+        min,
+        Pos2::new(rect.right() - 10.0, bottom),
+    ))
+}
+
+/// « 38:24 », ou « 1:02:05 ».
+fn time_left(left: Duration) -> String {
+    let seconds = left.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
 /// Où quitter le cadre en allant de son centre vers un point extérieur, sans passer sous un
 /// panneau. Un panneau qui couvre le centre ne compte pas.
 fn edge_point(frame: egui::Rect, panels: &[egui::Rect], target: Pos2) -> Pos2 {
@@ -3510,6 +3590,7 @@ fn edge_point(frame: egui::Rect, panels: &[egui::Rect], target: Pos2) -> Pos2 {
     from + way * end
 }
 
+/// Fenêtre verrouillée : le cadenas, en haut à droite, est tout ce qui reste de la barre.
 fn unlock_button(ctx: &egui::Context, settings: &mut Settings) {
     let lang = settings.lang;
     egui::Area::new(egui::Id::unique("unlock"))
