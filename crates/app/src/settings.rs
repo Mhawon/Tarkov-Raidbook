@@ -136,9 +136,9 @@ pub struct Settings {
     pub needs: bool,
     /// `Kind::Boss` n'y sert pas : voir `bosses`.
     pub shown: Vec<Kind>,
-    /// Afficher les spawns PMC de The Labyrinth dès son ouverture.
-    #[serde(default = "default_labyrinth_spawns")]
-    pub labyrinth_spawns: bool,
+    /// Éteints à la main dans le Labyrinthe, jusqu'à la prochaine arrivée sur cette carte.
+    #[serde(skip)]
+    pub labyrinth_off: Vec<Kind>,
     /// Noms des boss dont les lieux d'apparition sont sur la carte.
     pub bosses: Vec<String>,
     /// Familles de conteneurs montrées.
@@ -197,17 +197,13 @@ impl Default for Settings {
             needs: true,
             bosses: Vec::new(),
             loot: Vec::new(),
-            labyrinth_spawns: true,
+            labyrinth_off: Vec::new(),
             shown: vec![Kind::ExtractPmc, Kind::ExtractShared, Kind::Transit],
         }
     }
 }
 
 fn default_always_on_top() -> bool {
-    true
-}
-
-fn default_labyrinth_spawns() -> bool {
     true
 }
 
@@ -235,6 +231,10 @@ impl Settings {
 
     pub fn toggle(&mut self, kind: Kind) {
         flip(&mut self.shown, kind);
+    }
+
+    pub fn toggle_labyrinth(&mut self, kind: Kind) {
+        flip(&mut self.labyrinth_off, kind);
     }
 
     /// La souris traverse la carte : plus rien n'y est cliquable.

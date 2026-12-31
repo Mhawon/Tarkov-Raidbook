@@ -860,6 +860,8 @@ impl Session {
             state.open_map(None);
         }
         state.settings.map = map.clone().unwrap_or_default();
+        // Une nouvelle partie sur la même carte est aussi une arrivée.
+        state.settings.labyrinth_off.clear();
         self.last_map = map;
         true
     }

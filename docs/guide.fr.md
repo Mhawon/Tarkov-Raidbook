@@ -150,7 +150,7 @@ Les journaux du jeu et tarkov.dev ne donnent pas l'avancement de l'histoire : il
 - **Affichage** : un panneau de cases à image, à allumer ou éteindre d'un clic. `Échap` le ferme.
   - Plan ou satellite, quêtes montrées, opacité.
   - Sorties (PMC, Scav, communes, transits) et lieux (portes à clé, leviers, dangers, apparitions).
-  - Sur The Labyrinth, les spawns PMC s'affichent par défaut. Le switch « Apparitions PMC » les masque ou les montre ; survoler un spawn donne le résumé du puzzle, cliquer ouvre ses étapes et marque les points possibles de clé ou d'objet sur la carte.
+  - Dans le Labyrinthe, les apparitions PMC, les portes à clé, les leviers et les dangers s'allument à chaque arrivée sur la carte. Les éteindre ne vaut que jusqu'à la prochaine arrivée, et ne change rien aux autres cartes. Survoler une apparition PMC montre comment sortir de sa chambre ; un clic garde les étapes à l'écran et marque les points possibles des objets de cette chambre.
   - Boss, avec leur chance d'apparition selon le mode PvP ou PvE ; au survol, de jour et de nuit quand elle change. Un clic montre où ils apparaissent : portrait et chance dans chaque zone, points connus et rayon qui les contient.
   - Conteneurs (caches, sacs, caisses d'armes, coffres…), tous éteints au départ ; le nom s'affiche au survol. Survoler une cache sur la carte montre sa photo du wiki, un clic l'ouvre dans une petite fenêtre, sur Douanes, Phare, Littoral, Rues et Bois ; quelques caches de Douanes, trop proches les unes des autres pour être sûr, n'en ont pas.
 - **Verrouillée**, la fenêtre ne bouge plus et n'a plus de barre, mais la carte reste utilisable ; le cadenas en haut à droite la déverrouille. Une option des réglages laisse en plus passer la souris à travers.
