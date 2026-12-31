@@ -1111,6 +1111,7 @@ impl MapFrame<'_> {
             });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn labyrinth_spots(
         &self,
         painter: &egui::Painter,
@@ -1191,7 +1192,7 @@ impl MapFrame<'_> {
                     ui.set_width(width - 24.0);
                     ui.horizontal(|ui| {
                         ui.label(theme::title(
-                            &format!(
+                            format!(
                                 "{} {} — {}",
                                 tr(lang, "Chambre", "Chamber"),
                                 number,
