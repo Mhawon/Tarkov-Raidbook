@@ -68,6 +68,17 @@ pub fn cache_images(
     })
 }
 
+/// Fichiers du wiki choisis d'avance ; la légende est le nom donné ici. Même cache de 30 jours.
+pub fn named_images(
+    fetcher: &dyn Fetcher,
+    store: &Store,
+    name: &str,
+    files: &[&str],
+) -> Result<Vec<WikiImage>, Error> {
+    let files = files.iter().map(|f| (title(f), (*f).to_owned())).collect();
+    kept(store, &format!("wiki-{name}"), || addresses(fetcher, files))
+}
+
 pub(crate) fn kept<T: Clone + Serialize + DeserializeOwned>(
     store: &Store,
     resource: &str,

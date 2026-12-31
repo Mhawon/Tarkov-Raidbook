@@ -52,6 +52,39 @@ pub fn no_animation(title: &str) {
 #[cfg(not(windows))]
 pub fn no_animation(_: &str) {}
 
+/// Retire le liseré et les coins ronds que Windows 11 ajoute à toute fenêtre.
+#[cfg(windows)]
+pub fn no_frame(title: &str) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
+    };
+    /// `DWMWA_COLOR_NONE` et `DWMWCP_DONOTROUND`.
+    const NO_COLOR: u32 = 0xFFFF_FFFE;
+    const SQUARE: u32 = 1;
+    let window = find(title);
+    if window.is_null() {
+        return;
+    }
+    for (what, value) in [
+        (DWMWA_BORDER_COLOR, NO_COLOR),
+        (DWMWA_WINDOW_CORNER_PREFERENCE, SQUARE),
+    ] {
+        // SAFETY: fenêtre de ce fil ; `value` vit pendant l'appel, et sa taille est la sienne.
+        // Refusé par Windows 10, qui n'a rien à retirer.
+        unsafe {
+            DwmSetWindowAttribute(
+                window,
+                what as u32,
+                (&raw const value).cast(),
+                size_of::<u32>() as u32,
+            )
+        };
+    }
+}
+
+#[cfg(not(windows))]
+pub fn no_frame(_: &str) {}
+
 /// De combien la souris est décalée du coin de notre fenêtre `title`, en pixels.
 #[cfg(windows)]
 pub fn grab(title: &str) -> Option<[i32; 2]> {

@@ -211,12 +211,11 @@ impl App {
                 self.listening.take_if(|action| *action == Action::Prices);
             }
         }
-        let news = state.news.as_ref().filter(|n| !n.over());
         // Le panneau de lecture prend la même place.
-        let news = news.filter(|_| !state.session.as_ref().is_some_and(|s| s.running));
-        let area = news.and_then(|n| n.area);
-        if self.news.is_some() != area.is_some() {
-            self.news = area.map(|area| quest_hud::window(area, ctx.pixels_per_point()));
+        let reading = state.session.as_ref().is_some_and(|s| s.running);
+        let news = quest_hud::window(&state, ctx.pixels_per_point()).filter(|_| !reading);
+        if self.news != news {
+            self.news = news;
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }

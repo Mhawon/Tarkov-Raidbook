@@ -15,13 +15,14 @@ use tmo_core::{
 use crate::dashboard::{line, short, signed};
 use crate::platform;
 use crate::quest_card::{Mark, paint_mark, paint_trader};
-use crate::state::Shared;
+use crate::state::{Shared, State};
 use crate::strip::family;
 use crate::text::{tr, trader_name};
 use crate::theme::{self, BONE, BRIGHT, EDGE, GOLD, GREEN, MUTED, RED};
 use crate::tiles::Tiles;
 
-const SIZE: Vec2 = Vec2::new(400.0, 440.0);
+const TITLE: &str = "Tarkov Raidbook - quêtes";
+const WIDTH: f32 = 400.0;
 /// Le temps de lire, compté depuis la dernière quête.
 const SHOWN: Duration = Duration::from_secs(12);
 const FADE: f32 = 0.6;
@@ -37,7 +38,7 @@ const STEPS: usize = 4;
 
 const HEAD: f32 = 52.0;
 const LINE: f32 = 20.0;
-const GAP: f32 = 6.0;
+const GAP: f32 = 2.0;
 const MORE: f32 = 24.0;
 
 /// Quêtes annoncées par les journaux et pas encore montrées assez longtemps.
@@ -93,17 +94,23 @@ fn id() -> ViewportId {
     ViewportId::from_hash_of("quest-news")
 }
 
-/// En bas à droite, au-dessus des notifications du jeu.
-pub fn window(area: [i32; 4], pixels_per_point: f32) -> ViewportBuilder {
+/// Fenêtre du résumé, s'il y a quelque chose à montrer. En bas à droite, au-dessus des notifications
+/// du jeu, et juste à la taille du contenu : Windows entoure la fenêtre d'une ombre, qui trahirait
+/// une zone vide.
+pub fn window(state: &State, pixels_per_point: f32) -> Option<ViewportBuilder> {
+    let news = state.news.as_ref().filter(|n| !n.over())?;
+    let (area, data) = (news.area?, state.data.as_ref()?);
+    let sheets = sheets(news, data, state.profile(), state.settings.lang);
+    let size = Vec2::new(WIDTH, height(&sheets)?);
     let [left, top, width, height] = area.map(|v| v as f32);
     let scale = (height / 1440.0).min(width / 2560.0);
     let right = left + width / 2.0 + 1250.0 * scale;
     let bottom = top + height - 250.0 * scale;
-    let at = egui::pos2(right, bottom) / pixels_per_point - SIZE;
-    ViewportBuilder::default()
-        .with_title("Tarkov Raidbook - quêtes")
+    let at = egui::pos2(right, bottom) / pixels_per_point - size;
+    let window = ViewportBuilder::default()
+        .with_title(TITLE)
         .with_position(at)
-        .with_inner_size(SIZE)
+        .with_inner_size(size)
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
@@ -111,7 +118,17 @@ pub fn window(area: [i32; 4], pixels_per_point: f32) -> ViewportBuilder {
         .with_always_on_top()
         .with_taskbar(false)
         .with_active(false)
-        .with_mouse_passthrough(true)
+        .with_mouse_passthrough(true);
+    Some(window)
+}
+
+/// Hauteur de l'ensemble ; rien à montrer si aucune quête n'est connue.
+fn height(sheets: &[Sheet]) -> Option<f32> {
+    let shown = &sheets[..sheets.len().min(MOST)];
+    let total: f32 = shown.iter().map(|s| s.height() + GAP).sum();
+    // Sous la dernière, l'espace ne sert que s'il y a encore une ligne.
+    let end = if sheets.len() > MOST { MORE } else { -GAP };
+    (!shown.is_empty()).then_some(total + end)
 }
 
 #[derive(Clone)]
@@ -133,7 +150,12 @@ impl QuestHud {
 
     pub fn show(&self, ctx: &egui::Context, window: ViewportBuilder) {
         let this = self.clone();
-        ctx.show_viewport_deferred(id(), window, move |ui, _| this.ui(ui));
+        ctx.show_viewport_deferred(id(), window, move |ui, _| {
+            if ui.ctx().cumulative_frame_nr() < 5 {
+                platform::no_frame(TITLE);
+            }
+            this.ui(ui);
+        });
         // Une quête de plus, arrivée entre-temps.
         ctx.request_repaint_of(id());
     }
@@ -303,14 +325,11 @@ fn gained(quest: &Quest, data: &Dataset, profile: &Profile, lang: Lang) -> Vec<R
 fn paint(ui: &egui::Ui, tiles: &mut Tiles, sheets: &[Sheet], lang: Lang) {
     let shown = &sheets[..sheets.len().min(MOST)];
     let hidden = sheets.len() - shown.len();
-    let mut height: f32 = shown.iter().map(|s| s.height() + GAP).sum();
-    if hidden > 0 {
-        height += MORE;
-    }
     let full = ui.max_rect();
-    // Posé en bas de la fenêtre, transparente au-dessus.
-    let mut top = full.bottom() - height;
+    let mut top = full.top();
     let painter = ui.painter();
+    // Aucun vide entre les quêtes : l'ombre de la fenêtre s'y verrait.
+    painter.rect_filled(full, 0.0, theme::BLACK);
     for sheet in shown {
         let size = Vec2::new(full.width(), sheet.height());
         let rect = Rect::from_min_size(Pos2::new(full.left(), top), size);
@@ -324,7 +343,7 @@ fn paint(ui: &egui::Ui, tiles: &mut Tiles, sheets: &[Sheet], lang: Lang) {
             (1, Lang::En) => "and 1 more quest".to_owned(),
             (n, Lang::En) => format!("and {n} more quests"),
         };
-        let size = Vec2::new(full.width(), MORE - 2.0);
+        let size = Vec2::new(full.width(), MORE);
         let rect = Rect::from_min_size(Pos2::new(full.left(), top), size);
         painter.rect_filled(rect, 0.0, theme::GROUND);
         let at = rect.min + Vec2::new(12.0, 3.0);
