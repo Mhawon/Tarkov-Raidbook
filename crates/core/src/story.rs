@@ -127,6 +127,9 @@ pub struct ChapterRecord {
     /// Nom écrit dans le jeu, utile quand le chapitre n'est pas connu.
     pub name: String,
     pub done: bool,
+    /// Pendant une lecture : `done` a été reconnu à l'écran.
+    #[serde(skip)]
+    pub sure: bool,
     /// Dans l'ordre du jeu : la plus récente en premier.
     pub steps: Vec<StoryStep>,
 }

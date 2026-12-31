@@ -647,7 +647,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
     let mut memory = Memory::default();
     loop {
         std::thread::sleep(if reader.is_some() { PERIOD } else { IDLE });
-        let (data, mut reading, story) = {
+        let (data, mut reading, story, mode) = {
             let state = shared.lock();
             let session = state.session.as_ref().filter(|s| s.running);
             let Some(session) = session else {
@@ -660,6 +660,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
                 state.data.clone().filter(|_| ready),
                 session.reading.clone(),
                 session.story,
+                session.mode,
             )
         };
         let area = data.as_ref().filter(|_| platform::game_in_front());
@@ -687,9 +688,19 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             _ => None,
         };
         let mut state = shared.lock();
-        let Some(session) = state.session.as_mut().filter(|s| s.running) else {
+        // Lire une page prend quelques secondes : « Terminer » ou « Vérifier » a pu arriver
+        // entre-temps, et cette page serait perdue.
+        let Some(session) = state.session.as_mut() else {
+            if story {
+                state.profiles.edit(mode).add_story(&reading.story);
+                drop(state);
+                repaint();
+            }
             continue;
         };
+        if session.mode != mode || session.story != story {
+            continue;
+        }
         let changed = session.current != current || session.reading != reading;
         let save = story && session.story && session.reading.story != reading.story;
         // Le fil des lignes ne concerne que la page ouverte.
@@ -711,7 +722,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         session.reading = reading;
         // Un seul chapitre à la fois : rien à vérifier d'avance, tout se corrige dans sa fiche.
         if save {
-            let (mode, read) = (session.mode, session.reading.story.clone());
+            let read = session.reading.story.clone();
             state.profiles.edit(mode).add_story(&read);
         }
         drop(state);
