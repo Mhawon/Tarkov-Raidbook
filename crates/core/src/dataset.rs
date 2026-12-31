@@ -10,9 +10,18 @@ const CONFIG_URL: &str =
     "https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json";
 /// Copie embarquée : utilisée si celle du site est injoignable ou a changé de format.
 const BUNDLED_CONFIG: &[u8] = include_bytes!("../../../assets/maps.json");
-/// Cartes que tarkov.dev n'a pas encore dessinées, au même format. End of the Line : plan du jeu,
-/// chargé depuis le wiki, calé sur les positions connues à un ou deux mètres près.
+/// Cartes que tarkov.dev n'a pas encore dessinées, au même format. End of the Line : plan à plat
+/// tracé pour l'outil, d'après celui du jeu, à un ou deux mètres près.
 const EXTRA_CONFIG: &[u8] = include_bytes!("../../../assets/extra_maps.json");
+/// Début de l'adresse d'un fond livré avec l'outil.
+pub(crate) const BUILTIN: &str = "builtin:";
+
+pub(crate) fn builtin(url: &str) -> Option<&'static str> {
+    match url.strip_prefix(BUILTIN)? {
+        "end_of_the_line.svg" => Some(include_str!("../../../assets/end_of_the_line.svg")),
+        _ => None,
+    }
+}
 
 pub struct Dataset {
     pub configs: Vec<MapConfig>,
@@ -74,6 +83,9 @@ impl Resource {
 
 /// Une ressource seule (un SVG, par exemple), mise en cache aussitôt.
 pub fn load_resource(fetcher: &dyn Fetcher, store: &Store, url: &str) -> Result<Vec<u8>, Error> {
+    if let Some(svg) = builtin(url) {
+        return Ok(svg.as_bytes().to_vec());
+    }
     let name = url.split("://").last().unwrap_or(url);
     let resource = fetch(fetcher, store, name, url)?;
     resource.keep(store);
@@ -359,7 +371,7 @@ mod tests {
         assert_eq!(game.maps[1].bosses[0].name, "Povodyr");
         // Celle-ci a un plan de secours, un étage au moins.
         let extra = maps::parse(EXTRA_CONFIG).unwrap();
-        assert!(!extra.is_empty() && extra.iter().all(|c| c.first_layer().is_some()));
+        assert!(!extra.is_empty() && extra.iter().all(|c| c.first_layer.is_some()));
         // Le fond du site, dès qu'il existe, a la priorité.
         add_blank_maps(&game, &mut configs);
         assert_eq!(configs.len(), before + 1);

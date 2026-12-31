@@ -17,7 +17,7 @@ The tool does not touch the game: no memory reading, no injection. It reads the 
 - **Extracts for this raid**: the list shown by the game is read from the screen, and only those stay on the map, along with the time left.
 - **Travel times**: hovering an exit or a quest spot shows the distance and the estimated time, walking and running, from the measured speed of the character.
 - **Raid summary**: PMC or Scav is detected, and the game's end screens are read: outcome, kills, experience, statistics. Every raid goes into a history with your survival rate.
-- **End of the Line**: the laboratory floor with the in-game plan and named rooms, plus every other level with exits, spawns and bosses.
+- **End of the Line**: the laboratory floor as a flat plan with doors and named rooms, plus every other level with exits, spawns and bosses.
 - **Position**: press the game's own screenshot key to see where you are, which way you face and your trail.
 - **Right click**: on a quest, a map marker, an item or a raid, a menu holds the less common actions (show only one quest, hide it, its tree, its wiki page…).
 - **Encyclopedia**: items sorted by category, and one page per boss with health and armor for each body part, the best ammo to use, equipment and spawns. For a key, its door, what is behind it, where to find it, its price and related quests.
