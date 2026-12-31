@@ -3,6 +3,8 @@
 //! Le texte lu à l'écran est approximatif et entouré d'autres choses (« EXFIL01 », minuteur) : il
 //! est comparé aux seuls noms de la carte.
 
+use std::time::Duration;
+
 use crate::game::{GameMap, Kind, Marker};
 
 /// « EXFIL01 » et le minuteur, à peu près : au-delà, la ligne parle d'autre chose.
@@ -112,10 +114,77 @@ pub fn listed_extracts(map: &GameMap, lines: &[String]) -> Vec<(Kind, String)> {
     if scav.0 > pmc.0 { scav.1 } else { pmc.1 }
 }
 
+/// Temps restant de la partie, écrit avec la liste. Une sortie peut avoir le sien, toujours plus
+/// court : le plus long l'emporte.
+pub fn raid_time(lines: &[String]) -> Option<Duration> {
+    let clocks = lines.iter().flat_map(|line| {
+        let parts = line.split(|c: char| !c.is_ascii_digit() && !matches!(c, ':' | '.'));
+        parts.filter_map(clock)
+    });
+    clocks.max()
+}
+
+/// « 00:38:24 », avec ou sans fraction. L'OCR perd parfois un séparateur, ou en change.
+fn clock(text: &str) -> Option<Duration> {
+    /// Aucune partie n'est plus longue ; en dessous, c'est le compte à rebours du départ.
+    const RANGE: std::ops::RangeInclusive<u64> = 60..=5400;
+    if !text.contains([':', '.']) {
+        return None;
+    }
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    let short = text.trim_matches([':', '.']);
+    let (hours, rest) = match digits.len() {
+        6 | 9 => (digits.get(..2)?, digits.get(2..6)?),
+        5 if digits.starts_with('0') => (digits.get(..1)?, digits.get(1..)?),
+        // « 38:24 » : quatre chiffres se lisent partout, d'où la forme exacte.
+        4 if short.len() == 5 && short.get(2..3) == Some(":") => ("0", digits.as_str()),
+        _ => return None,
+    };
+    let number = |text: &str| text.parse::<u64>().ok();
+    let (hours, minutes, seconds) = (number(hours)?, number(&rest[..2])?, number(&rest[2..])?);
+    let total = hours * 3600 + minutes * 60 + seconds;
+    (minutes < 60 && seconds < 60 && RANGE.contains(&total)).then(|| Duration::from_secs(total))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::Pos;
+
+    #[test]
+    fn the_time_left_is_read_among_other_texts() {
+        let read = |lines: &[&str]| {
+            let lines: Vec<_> = lines.iter().map(|l| (*l).to_owned()).collect();
+            raid_time(&lines).map(|t| t.as_secs())
+        };
+        let left = Some(38 * 60 + 24);
+        for line in [
+            "00:38:24",
+            "0:38:24",
+            "9 00:38:24",
+            "00.38:24",
+            "00:3824",
+            "00:38:24.512",
+            "38:24",
+        ] {
+            assert_eq!(read(&[line]), left, "{line}");
+        }
+        // Le minuteur d'une sortie est plus court que celui de la partie.
+        assert_eq!(read(&["EXFIL02 V-Ex 00:01:30", "00:38:24"]), left);
+        for line in [
+            "",
+            "1.4.0.0.49581",
+            "273.35",
+            "102.03",
+            "13.22",
+            "00:00:09",
+            "00:75:10",
+            "003824",
+            "é:é",
+        ] {
+            assert_eq!(read(&[line]), None, "{line}");
+        }
+    }
 
     fn map() -> GameMap {
         let marker = |kind, key: &str, names: &[&str]| Marker {

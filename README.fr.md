@@ -14,7 +14,7 @@ L'outil ne touche pas au jeu : ni lecture mémoire, ni injection. Il lit l'écra
 - **Quêtes** : par marchand ou par carte, avec objectifs, images de repérage, objets à emmener, récompenses et arbre des prérequis.
 - **Histoire** : les chapitres et leurs étapes, relevés à l'écran en ouvrant chaque chapitre dans le jeu, avec le guide du wiki.
 - **Suivi automatique** : les quêtes prises, rendues ou échouées sont reprises des journaux du jeu, et les étapes terminées de ses notifications à l'écran. Ce qui demandait une extraction est validé ou non d'après l'écran de fin de partie. La carte ne pose aucune question : les doutes vont dans le résumé de partie. Hors partie, un court résumé montre chaque quête prise ou rendue.
-- **Extractions de la partie** : la liste affichée par le jeu est lue à l'écran, et seules celles-là restent sur la carte.
+- **Extractions de la partie** : la liste affichée par le jeu est lue à l'écran, et seules celles-là restent sur la carte, avec le temps restant.
 - **Résumé de partie** : PMC ou Scav est reconnu, et les écrans de fin du jeu sont lus : issue, éliminations, expérience, statistiques. Chaque partie rejoint un historique, avec le taux de survie.
 - **Position** : la touche de capture d'écran du jeu suffit à se situer, avec la direction et le trajet.
 - **Clic droit** : sur une quête, un repère de la carte, un objet ou une partie, un menu donne les actions rares (ne montrer qu'une quête, la masquer, son arbre, sa page du wiki…).

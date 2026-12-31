@@ -15,7 +15,7 @@ Le jeu doit être en mode **fenêtré sans bordure** : en plein écran exclusif,
 | Verrouiller / déverrouiller la fenêtre | `F4` (modifiable), ou le cadenas |
 | Cacher / remontrer les prix | `F2` (modifiable), si l'option est activée |
 | Zoom, déplacement | molette, glisser |
-| Changer d'étage | boutons à droite, ou `Page préc.` / `Page suiv.` |
+| Changer d'étage | boutons en bas à droite, ou `Page préc.` / `Page suiv.` |
 | Voir une quête | clic sur un marqueur ou sur un nom dans la liste |
 
 ### Clic droit
@@ -203,6 +203,8 @@ Les éliminations et les statistiques sont à droite des quêtes. Le résumé ne
 ## Extractions de la partie
 
 En début de partie, le jeu liste les extractions en haut à droite. L'outil lit cette liste à l'écran et ne montre plus que celles-là ; « Extractions de la partie » en bas à droite les remontre toutes. La carte ne doit pas couvrir la liste. Si elle n'a pas été vue : ⟳, puis deux fois `O` dans le jeu. L'image n'est ni enregistrée ni envoyée. Désactivable dans les réglages.
+
+Le **temps restant** est lu au même moment, puis affiché en haut à droite de la carte, même quand elle est verrouillée : doré sous dix minutes, rouge sous cinq. Il n'apparaît qu'après deux lectures qui s'accordent. S'il manque ou semble faux : ⟳, puis deux fois `O` dans le jeu.
 
 ## Position du joueur
 

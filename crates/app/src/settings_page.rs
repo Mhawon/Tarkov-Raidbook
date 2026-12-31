@@ -105,6 +105,8 @@ impl App {
             if !settings.read_exits {
                 state.exits = None;
                 state.exit_scan = ExitScan::Off;
+                state.clock_scan = None;
+                state.raid_end = None;
             }
             // Ce mode n'a pas encore de profil : le setup s'ouvre.
             if settings.mode != before.mode && state.importing[rank(settings.mode)] {
@@ -228,13 +230,17 @@ impl App {
         toggle(
             ui,
             &mut settings.read_exits,
-            tr(lang, "Extractions de la partie", "Raid extracts"),
+            tr(
+                lang,
+                "Extractions et temps restant",
+                "Extracts and time left",
+            ),
             tr(
                 lang,
                 "Lire à l'écran la liste affichée en haut à droite en début de partie, et ne garder \
-                 que celles-là sur la carte.",
+                 que celles-là sur la carte. Le temps restant est affiché en haut à droite.",
                 "Read on screen the list shown at the top right when the raid starts, and only keep \
-                 those on the map.",
+                 those on the map. The time left is shown at the top right.",
             ),
         );
         toggle(
