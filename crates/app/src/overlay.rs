@@ -2095,7 +2095,14 @@ impl MapFrame<'_> {
         hits.extend(container);
         let near = pointer.and_then(|pointer| {
             let distance = |hit: &&Hit| hit.at.distance(pointer);
-            let close = hits.iter().rev().filter(|h| distance(h) < REACH);
+            let close = hits.iter().rev().filter(|hit| {
+                let reach = if hit.labyrinth_chamber.is_some() {
+                    22.0
+                } else {
+                    REACH
+                };
+                distance(hit) < reach
+            });
             close.min_by(|a, b| distance(a).total_cmp(&distance(b)))
         });
         if response.secondary_clicked() {
@@ -2701,7 +2708,19 @@ impl MapFrame<'_> {
                 "Click to see the steps and possible item locations.",
             )
             .to_owned();
-            (title, vec![summary, hint])
+            let steps = match self.lang() {
+                Lang::Fr => guide.steps_fr,
+                Lang::En => guide.steps_en,
+            };
+            let mut lines = vec![summary];
+            lines.extend(
+                steps
+                    .iter()
+                    .enumerate()
+                    .map(|(index, step)| format!("{}. {step}", index + 1)),
+            );
+            lines.push(hint);
+            (title, lines)
         } else if marker.name.is_empty() {
             (kind, vec![])
         } else {
