@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tmo_core::{
     Article, Catalog, Client, Dataset, End, Error, ExitPage, GameMap, GameMode, Kind, Objective,
-    Pos, Profile, Progress, QuestEvent, QuestRecord, QuestState, Raid, Ritual, Side, Store,
-    StoryPage, WikiImage, article, cache_images, door_images, exit_pages, finished_steps,
-    load_catalog, named_images, now, quest_images, visited,
+    Pace, PaceError, Pos, Profile, Progress, QuestEvent, QuestRecord, QuestState, Raid, Ritual,
+    Side, Store, StoryPage, WikiImage, article, cache_images, door_images, exit_pages,
+    finished_steps, load_catalog, named_images, now, quest_images, visited,
 };
 
 use crate::engine::Command;
@@ -78,6 +78,44 @@ pub enum Trial {
     /// Durée d'une lecture.
     Done(Duration),
     Failed,
+}
+
+/// Mesure de la vitesse, lancée à la main : la marche, puis la course, chacune entre deux captures du
+/// jeu.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Measure {
+    pub running: bool,
+    /// Départ, et heure de sa capture.
+    from: Option<(Pos, SystemTime)>,
+    /// Dernière vitesse obtenue, ou ce qui a manqué.
+    pub last: Option<Result<f64, PaceError>>,
+    /// Les deux vitesses sont connues.
+    pub over: bool,
+}
+
+impl Measure {
+    pub fn started(&self) -> bool {
+        self.from.is_some()
+    }
+
+    /// Une capture de plus : le départ, ou l'arrivée.
+    fn shot(&mut self, pace: &mut Pace, pos: &Pos, at: SystemTime) {
+        if self.over {
+            return;
+        }
+        let Some((from, start)) = self.from.take() else {
+            self.from = Some((*pos, at));
+            self.last = None;
+            return;
+        };
+        let seconds = at.duration_since(start).map_or(0.0, |d| d.as_secs_f64());
+        let speed = pace.measure(self.running, &from, pos, seconds);
+        if speed.is_ok() {
+            self.over = self.running;
+            self.running = true;
+        }
+        self.last = Some(speed);
+    }
 }
 
 /// Extractions du joueur pour la partie en cours.
@@ -315,6 +353,7 @@ pub struct State {
     pub notices: Vec<Notice>,
     /// Quêtes prises ou rendues hors partie, à résumer par-dessus le jeu.
     pub news: Option<News>,
+    pub measure: Option<Measure>,
     pub trial: Trial,
     /// Nombre de positions reçues, pour repérer une nouvelle.
     pub fixes: u64,
@@ -751,6 +790,13 @@ impl State {
         self.scan_clock(time);
     }
 
+    /// Capture du jeu pendant une mesure de vitesse.
+    pub fn measure_shot(&mut self, pos: &Pos, at: SystemTime) {
+        if let Some(measure) = &mut self.measure {
+            measure.shot(self.settings.pace_mut(), pos, at);
+        }
+    }
+
     /// Cherche seulement le temps restant.
     pub fn scan_clock(&mut self, time: Duration) {
         if self.settings.read_exits {
@@ -829,6 +875,7 @@ impl Shared {
             echoes: Vec::new(),
             notices: Vec::new(),
             news: None,
+            measure: None,
             trial: Trial::Off,
             fixes: 0,
             wiki: HashMap::new(),
@@ -1750,6 +1797,30 @@ mod tests {
         // Mort : une étape qui demandait de sortir est perdue.
         assert!(!answer(false));
         assert!(answer(true));
+    }
+
+    #[test]
+    fn walking_then_running_are_measured() {
+        let (mut measure, mut pace) = (Measure::default(), Pace::default());
+        let mut shot = |x, seconds| {
+            let pos = Pos { x, y: 0.0, z: 0.0 };
+            let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+            measure.shot(&mut pace, &pos, at);
+            measure.clone()
+        };
+        assert!(shot(0.0, 100).started());
+        // Trop court : la marche est à refaire.
+        let short = shot(5.0, 110);
+        assert_eq!(short.last, Some(Err(PaceError::Short)));
+        assert!(!short.running && !short.started());
+        shot(0.0, 200);
+        let walked = shot(60.0, 220);
+        assert!(walked.last == Some(Ok(3.0)) && walked.running && !walked.over);
+        shot(0.0, 300);
+        assert!(shot(100.0, 320).over);
+        // Les captures suivantes ne changent plus rien.
+        shot(500.0, 400);
+        assert_eq!((pace.walk, pace.run), (Some(3.0), Some(5.0)));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use eframe::egui::{
     self, Align, Color32, Layout, RichText, Sense, Stroke, Vec2, ViewportCommand, WindowLevel,
 };
-use tmo_core::{GameMode, Lang, Release};
+use tmo_core::{ELITE, GameMode, Lang, PaceError, Release};
 
 use crate::engine::Command;
 use crate::hotkey::Action;
@@ -11,11 +11,11 @@ use crate::notices::SLOW;
 use crate::overlay::{map_id, wake};
 use crate::quest_card::Mark;
 use crate::settings::{DEFAULT_POSITION, DEFAULT_SIZE, Names, Settings};
-use crate::state::{ExitScan, Page, Shared, TrackerStatus, Trial, rank};
+use crate::state::{ExitScan, Measure, Page, Shared, TrackerStatus, Trial, rank};
 use crate::text::{mode_name, tr};
 use crate::theme::{self, BONE, BRIGHT, EDGE, GOLD, GREEN, MUTED};
 use crate::update::{Ask, Update, VERSION, repo};
-use crate::widgets::{choice, key, paint_check, primary, slider};
+use crate::widgets::{choice, key, paint_check, primary, slider, stepper};
 use crate::window::App;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,6 +24,7 @@ pub enum Tab {
     Game,
     Map,
     Follow,
+    Travel,
     Prices,
     Keys,
     Tracker,
@@ -70,6 +71,7 @@ impl App {
                 Tab::Follow,
                 tr(lang, "Suivi automatique", "Automatic tracking"),
             ),
+            (Tab::Travel, tr(lang, "Trajets", "Travel")),
             (Tab::Prices, tr(lang, "Prix", "Prices")),
             (Tab::Keys, tr(lang, "Commandes", "Controls")),
             (Tab::Tracker, "TarkovTracker"),
@@ -85,6 +87,7 @@ impl App {
             Tab::Game => game(ui, &mut settings, &facts),
             Tab::Map => map(ui, &mut settings),
             Tab::Follow => self.follow(ui, &mut settings, &facts),
+            Tab::Travel => self.travel(ui, &mut settings),
             Tab::Prices => self.prices(ui, &mut settings),
             Tab::Keys => self.keys(ui, &settings),
             Tab::Tracker => self.tracker(ui, &mut settings, &facts.tracker),
@@ -123,6 +126,8 @@ impl App {
             current.track = settings.track;
             current.raid_report = settings.raid_report;
             current.quest_news = settings.quest_news;
+            current.pace_pvp = settings.pace_pvp;
+            current.pace_pve = settings.pace_pve;
             current.follow = settings.follow;
             current.clean_shots = settings.clean_shots;
             current.read_exits = settings.read_exits;
@@ -327,6 +332,90 @@ impl App {
             if ui.add_enabled(trial != Trial::Running, button).clicked() {
                 self.shared.lock().trial = Trial::Running;
             }
+        });
+    }
+
+    /// Vitesse du personnage, pour estimer les temps de trajet.
+    fn travel(&self, ui: &mut egui::Ui, settings: &mut Settings) {
+        let lang = settings.lang;
+        let measure = self.shared.lock().measure.clone();
+        let (walk, run) = (settings.pace().walk_speed(), settings.pace().run_speed());
+        let (text, color) = if !settings.track {
+            let text = tr(
+                lang,
+                "Activer d'abord « Position du joueur », dans « Suivi automatique ».",
+                "First turn on “Player position” in “Automatic tracking”.",
+            );
+            (text.to_owned(), GOLD)
+        } else if let Some(measure) = &measure {
+            measure_text(lang, measure)
+        } else if walk.is_none() && run.is_none() {
+            let text = tr(
+                lang,
+                "Pas encore mesurée. En partie, sur terrain plat et en ligne droite : une capture \
+                 du jeu au départ, une à l'arrivée, d'abord en marchant, puis en courant.",
+                "Not measured yet. In a raid, on flat ground and in a straight line: one game \
+                 screenshot at the start, one at the end, first walking, then running.",
+            );
+            (text.to_owned(), MUTED)
+        } else {
+            let speed = |s: Option<f64>| s.map_or("?".to_owned(), |s| speed_text(lang, s));
+            let (first, second) = (tr(lang, "Marche", "Walk"), tr(lang, "course", "run"));
+            let again = tr(
+                lang,
+                "À refaire si le poids porté change beaucoup.",
+                "Measure again if the carried weight changes a lot.",
+            );
+            let text = format!("{first} {}, {second} {}. {again}", speed(walk), speed(run));
+            (text, GREEN)
+        };
+        let title = tr(lang, "Vitesse du personnage", "Character speed");
+        row(ui, title, &text, color, |ui| {
+            let busy = measure.as_ref().is_some_and(|m| !m.over);
+            let button = egui::Button::new(if busy {
+                tr(lang, "Annuler", "Cancel")
+            } else {
+                tr(lang, "Mesurer", "Measure")
+            });
+            if ui.add_enabled(settings.track, button).clicked() {
+                self.shared.lock().measure = (!busy).then(Measure::default);
+                wake(ui.ctx());
+            }
+        });
+        let sprint = settings.pace().sprint();
+        let pace = settings.pace_mut();
+        let title = tr(lang, "Force", "Strength");
+        let about = tr(
+            lang,
+            "Niveau de la compétence au moment de la mesure, puis à tenir à jour : 0,4 % de vitesse \
+             par niveau. 51 pour le niveau élite.",
+            "Skill level when measuring, then to keep up to date: 0.4% speed per level. 51 for \
+             elite.",
+        );
+        row(ui, title, about, MUTED, |ui| {
+            if let Some(level) = stepper(ui, pace.strength, 0..=ELITE) {
+                pace.strength = level;
+            }
+        });
+        let title = tr(lang, "Endurance", "Endurance");
+        let about = match lang {
+            Lang::Fr => format!("Environ {sprint:.0} s de course d'affilée, sans surcharge."),
+            Lang::En => format!("About {sprint:.0} s of running in a row, if not overweight."),
+        };
+        row(ui, title, &about, MUTED, |ui| {
+            if let Some(level) = stepper(ui, pace.endurance, 0..=ELITE) {
+                pace.endurance = level;
+            }
+        });
+        let title = tr(lang, "Marge pour les détours", "Margin for detours");
+        let about = tr(
+            lang,
+            "Les distances sont à vol d'oiseau : ce qu'il faut leur ajouter.",
+            "Distances are as the crow flies: how much to add.",
+        );
+        row(ui, title, about, MUTED, |ui| {
+            let percent = |v: f32| format!("{:.0} %", v * 100.0);
+            slider(ui, &mut pace.detour, 0.0..=1.0, 200.0, percent);
         });
     }
 
@@ -760,6 +849,68 @@ fn game(ui: &mut egui::Ui, settings: &mut Settings, facts: &Facts) {
         ),
     };
     row(ui, title, about, color, |_| {});
+}
+
+pub fn speed_text(lang: Lang, speed: f64) -> String {
+    let text = format!("{speed:.1} m/s");
+    match lang {
+        Lang::Fr => text.replace('.', ","),
+        Lang::En => text,
+    }
+}
+
+/// Où en est la mesure de la vitesse, et quoi faire ensuite.
+pub fn measure_text(lang: Lang, measure: &Measure) -> (String, Color32) {
+    let next = match (measure.running, measure.started()) {
+        (false, false) => tr(
+            lang,
+            "Marche : faire une capture du jeu au départ d'une ligne droite.",
+            "Walking: take a game screenshot at the start of a straight line.",
+        ),
+        (false, true) => tr(
+            lang,
+            "Marcher droit, à pleine vitesse, puis faire une capture après 30 m au moins.",
+            "Walk straight at full speed, then take a screenshot after at least 30 m.",
+        ),
+        (true, false) => tr(
+            lang,
+            "Course : reprendre son souffle, puis faire une capture au moment de s'élancer.",
+            "Running: catch your breath, then take a screenshot as you start.",
+        ),
+        (true, true) => tr(
+            lang,
+            "Courir droit, puis faire une capture avant d'être à bout de souffle.",
+            "Run straight, then take a screenshot before running out of breath.",
+        ),
+    };
+    match measure.last {
+        Some(Ok(speed)) if measure.over => {
+            let text = tr(lang, "Mesure terminée. Course :", "Measured. Running:");
+            (format!("{text} {}", speed_text(lang, speed)), GREEN)
+        }
+        Some(Ok(speed)) => {
+            let text = tr(lang, "Marche :", "Walking:");
+            let speed = speed_text(lang, speed);
+            (format!("{text} {speed}. {next}"), GREEN)
+        }
+        Some(Err(error)) => {
+            let text = match error {
+                PaceError::Short => tr(lang, "Trajet trop court.", "Too short."),
+                PaceError::Long => tr(
+                    lang,
+                    "Course trop longue, le souffle a pu manquer.",
+                    "Run too long, stamina may have run out.",
+                ),
+                PaceError::Odd => tr(
+                    lang,
+                    "Vitesse invraisemblable : arrêt ou détour en route ?",
+                    "Unlikely speed: a stop or a detour on the way?",
+                ),
+            };
+            (format!("{text} {next}"), GOLD)
+        }
+        None => (next.to_owned(), GOLD),
+    }
 }
 
 fn map(ui: &mut egui::Ui, settings: &mut Settings) {

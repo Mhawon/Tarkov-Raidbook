@@ -20,6 +20,7 @@ mod maps;
 mod market;
 mod matcher;
 mod notice;
+mod pace;
 mod points;
 mod prices;
 mod profile;
@@ -62,6 +63,7 @@ pub use maps::{Extent, Label, Layer, MapConfig, Point, Rect};
 pub use market::{Floor, bargains, gap, margin, resales, trends};
 pub use matcher::{Match, Matcher};
 pub use notice::{finished_quests, finished_steps};
+pub use pace::{ELITE, Pace, PaceError};
 pub use points::{numbers, same_spot, short_text};
 pub use prices::{Payout, Price, PriceList, load_prices};
 pub use profile::{
