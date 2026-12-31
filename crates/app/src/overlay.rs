@@ -1258,7 +1258,7 @@ impl MapFrame<'_> {
             let here = self.trail.last();
             map.layer = match here.filter(|f| f.map == game.normalized_name) {
                 Some(f) => config.layer_at(f.pos.x, f.pos.z, f.pos.y, f.pos.y),
-                None => config.first_layer(),
+                None => config.first_layer,
             };
             // Tout est rallumé à chaque arrivée.
             self.settings.labyrinth_off.clear();
@@ -2420,10 +2420,10 @@ impl MapFrame<'_> {
         let rect = ui.available_rect_before_wrap();
         let whole = Camera::fit(rect, config.world_rect());
         // Un seul étage dessiné : s'y cadrer, plutôt que sur tout le bâtiment.
-        let start = match config.first_layer() {
-            Some(first) if map.layer == Some(first) => Camera::fit(rect, config.sheet_rect()),
-            _ => whole,
-        };
+        let first = config
+            .first_rect()
+            .filter(|_| map.layer == config.first_layer);
+        let start = first.map_or(whole, |r| Camera::fit(rect, r));
         let view = map.views.entry(config.key.clone()).or_insert(start);
         let mut camera = Camera { rect, view: *view };
         let response = ui.interact(rect, ui.scope_id().with("map"), Sense::click_and_drag());
@@ -2467,7 +2467,7 @@ impl MapFrame<'_> {
             |p| camera.to_screen(p),
         );
 
-        if sheets.is_empty() {
+        if config.is_blank() {
             blank(&painter, camera, config, self.lang());
         }
 
@@ -4074,14 +4074,13 @@ fn unlock_button(ctx: &egui::Context, settings: &mut Settings) {
 
 /// Quadrillage à la place du fond, pour juger des distances.
 fn blank(painter: &egui::Painter, camera: Camera, config: &MapConfig, lang: Lang) {
+    const STEP: f64 = 50.0;
     let area = config.bounds;
-    // Plusieurs étages : un bâtiment, qui demande des carreaux plus petits.
-    let step = if config.layers.is_empty() { 50.0 } else { 10.0 };
     let line = Stroke::new(1.0, Color32::from_white_alpha(22));
     let at = |x: f64, z: f64| camera.to_screen(config.project(x, z));
     let steps = |from: f64, to: f64| {
-        let range = (from / step).ceil() as i32..=(to / step).floor() as i32;
-        range.map(|i| f64::from(i) * step)
+        let range = (from / STEP).ceil() as i32..=(to / STEP).floor() as i32;
+        range.map(|i| f64::from(i) * STEP)
     };
     for x in steps(area.min.x, area.max.x) {
         painter.line_segment([at(x, area.min.y), at(x, area.max.y)], line);
@@ -4091,10 +4090,9 @@ fn blank(painter: &egui::Painter, camera: Camera, config: &MapConfig, lang: Lang
     }
     let text = tr(
         lang,
-        "Fond de carte pas encore disponible, carreaux de",
-        "Map background not available yet, grid of",
+        "Fond de carte pas encore disponible, carreaux de 50 m",
+        "Map background not available yet, 50 m grid",
     );
-    let text = format!("{text} {step} m");
     painter.text(
         painter.clip_rect().center_bottom() - Vec2::new(0.0, 6.0),
         Align2::CENTER_BOTTOM,
@@ -4112,19 +4110,14 @@ fn place_name(lang: Lang, label: &tmo_core::Label) -> &String {
 
 /// Auteur du fond de carte, exigé par la licence CC BY-NC-SA.
 fn credits(painter: &egui::Painter, rect: egui::Rect, config: &MapConfig) {
-    if config.is_blank() && config.first_layer().is_none() {
+    if config.is_blank() {
         return;
     }
-    let author = config.author.as_deref().unwrap_or("tarkov.dev");
+    let credit = config.credit();
     painter.text(
         rect.right_bottom() - Vec2::new(22.0, 4.0),
         Align2::RIGHT_BOTTOM,
-        // Le plan de secours ne vient pas du site.
-        if config.is_blank() {
-            format!("© {author}")
-        } else {
-            format!("© {author} / tarkov.dev")
-        },
+        credit.as_deref().unwrap_or("© tarkov.dev"),
         FontId::proportional(10.0),
         Color32::from_white_alpha(110),
     );

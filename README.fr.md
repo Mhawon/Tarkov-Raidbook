@@ -17,7 +17,7 @@ L'outil ne touche pas au jeu : ni lecture mémoire, ni injection. Il lit l'écra
 - **Extractions de la partie** : la liste affichée par le jeu est lue à l'écran, et seules celles-là restent sur la carte, avec le temps restant.
 - **Temps de trajet** : au survol d'une sortie ou d'un point de quête, la distance et le temps estimé en marche et en course, d'après la vitesse mesurée du personnage.
 - **Résumé de partie** : PMC ou Scav est reconnu, et les écrans de fin du jeu sont lus : issue, éliminations, expérience, statistiques. Chaque partie rejoint un historique, avec le taux de survie.
-- **End of the Line** : l'étage des laboratoires avec le plan du jeu et le nom des salles, et tous les autres niveaux avec sorties, apparitions et boss.
+- **End of the Line** : l'étage des laboratoires avec un plan à plat, les portes et le nom des salles, et tous les autres niveaux avec sorties, apparitions et boss.
 - **Position** : la touche de capture d'écran du jeu suffit à se situer, avec la direction et le trajet.
 - **Clic droit** : sur une quête, un repère de la carte, un objet ou une partie, un menu donne les actions rares (ne montrer qu'une quête, la masquer, son arbre, sa page du wiki…).
 - **Encyclopédie** : les objets rangés par catégorie, et une fiche par boss avec la santé et la protection de chaque partie du corps, les meilleures balles, l'équipement et les apparitions. Pour une clé, sa porte, ce qu'il y a derrière, où la trouver, son prix et les quêtes liées.

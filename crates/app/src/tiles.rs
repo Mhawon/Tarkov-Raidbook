@@ -57,11 +57,6 @@ impl Sheet {
         let mut hasher = DefaultHasher::new();
         config.key.hash(&mut hasher);
         let (tile_size, min_zoom, max_zoom, rect) = match &source {
-            // Une seule image pour tout l'étage.
-            Source::Remote(url) if !url.contains("{z}") => {
-                url.hash(&mut hasher);
-                (config.tile_size, 0, 0, config.sheet_rect())
-            }
             Source::Remote(url) | Source::Soft(url) => {
                 url.hash(&mut hasher);
                 let zooms = (config.min_zoom, config.max_zoom);

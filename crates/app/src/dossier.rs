@@ -296,8 +296,8 @@ impl Dashboard {
         if response.on_hover_text(hint).clicked() {
             self.open_map(ui.ctx(), map, shown.quest, None);
         }
-        if let Some(author) = &config.author {
-            let text = RichText::new(format!("© {author} / tarkov.dev")).size(11.0);
+        if let Some(credit) = config.credit() {
+            let text = RichText::new(credit).size(11.0);
             ui.label(text.color(MUTED));
         }
     }

@@ -218,7 +218,7 @@ Une capture prise dans la zone d'un lieu à visiter valide cet objectif, si la q
 
 ### End of the Line
 
-Tarkov.dev n'a pas encore de fond pour cette carte. En attendant, l'étage des laboratoires montre le plan du jeu, chargé depuis le wiki et calé à un ou deux mètres près, avec le nom des salles et celles où peut se trouver un serveur NODE-3. Les autres étages (dépôt ferroviaire, passerelles, niveaux 03, 02 et 01) ont un quadrillage de 10 m avec les sorties, les apparitions et les boss.
+Tarkov.dev n'a pas encore de fond pour cette carte. En attendant, l'étage des laboratoires montre un plan à plat, tracé pour l'outil d'après celui du jeu et juste à un ou deux mètres près : pièces, couloirs, portes et escaliers, avec le nom des salles et celles où peut se trouver un serveur NODE-3. Les autres étages (dépôt ferroviaire, passerelles, niveaux 03, 02 et 01) ont un quadrillage de 10 m avec les sorties, les apparitions et les boss.
 
 Les caisses et portes à cadenas remplacent les conteneurs, pas encore publiés. Le fond et les conteneurs de tarkov.dev prendront la place tout seuls dès leur parution.
 
