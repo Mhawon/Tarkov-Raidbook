@@ -713,6 +713,9 @@ impl Parser<'_> {
         markers.extend(self.each(&v["hazards"], |p, v| {
             marker(Kind::Hazard, p.texts.get(v["name"].as_str()?), v)
         }));
+        if normalized_name == "the-labyrinth" {
+            markers.retain(|m| m.kind != Kind::Hazard || !is_blanket(&m.outline));
+        }
         markers.extend(self.each(&v["switches"], |p, v| {
             // Les interrupteurs n'ont souvent qu'un nom interne, sans traduction.
             let name = v["name"].as_str().and_then(|n| p.texts.find(n));
@@ -1253,6 +1256,16 @@ fn outline(v: &Value) -> Vec<[f64; 2]> {
     points.map(|p| [p.x, p.z]).collect()
 }
 
+/// Zone de plus de 40 m dans les deux sens. Dans le Labyrinthe, c'est le volume sous le sol : il
+/// couvre presque toute la carte, alors que les vrais pièges font quelques mètres.
+fn is_blanket(outline: &[[f64; 2]]) -> bool {
+    let wide = |axis: usize| {
+        let values = || outline.iter().map(|p| p[axis]);
+        values().fold(f64::MIN, f64::max) - values().fold(f64::MAX, f64::min) > 40.0
+    };
+    wide(0) && wide(1)
+}
+
 fn near(a: &Pos, b: &Pos, distance: f64) -> bool {
     (a.x - b.x).abs() < distance && (a.y - b.y).abs() < distance && (a.z - b.z).abs() < distance
 }
@@ -1311,6 +1324,20 @@ mod tests {
         let en = br#"{"data":{"m1 Name":"Woods","q1 name":"Quest","k1 Name":"Key"}}"#;
         let texts = Texts::new(vec![fr, en]).unwrap();
         GameData::parse(MAPS.as_bytes(), TASKS.as_bytes(), &texts).unwrap()
+    }
+
+    #[test]
+    fn the_labyrinth_floor_is_not_a_hazard() {
+        let floor = [[-29.6, -7.8], [24.1, -7.8], [24.1, 50.6], [-29.6, 50.6]];
+        let trap = [
+            [-42.6, -14.8],
+            [-41.6, -14.8],
+            [-41.6, -12.0],
+            [-42.6, -12.0],
+        ];
+        assert!(is_blanket(&floor));
+        assert!(!is_blanket(&trap));
+        assert!(!is_blanket(&[]));
     }
 
     #[test]

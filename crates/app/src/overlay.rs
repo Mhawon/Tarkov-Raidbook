@@ -9,10 +9,10 @@ use eframe::egui::{
     Stroke, Vec2, ViewportCommand, ViewportId,
 };
 use tmo_core::{
-    Boss, Carried, Container, Dataset, ExitPage, Filter, GameMap, INSIDE, Kind, Lang, Loot,
-    MapConfig, Marker, Need, NeedKind, Objective, Place, Point, Pos, Profile, Quest, QuestState,
-    QuestView, Rect, Rules, Side, Spawn, Status, WikiImage, exit_page, exit_twin, now, on_map,
-    same_spot, short_text, to_carry,
+    Boss, Carried, Catalog, Container, Dataset, ExitPage, Filter, GameMap, INSIDE, Kind, Lang,
+    Loot, MapConfig, Marker, Need, NeedKind, Objective, Place, Point, Pos, Profile, Quest,
+    QuestState, QuestView, Rect, Rules, Side, Spawn, Status, WikiImage, exit_page, exit_twin, now,
+    on_map, same_spot, short_text, to_carry,
 };
 
 use crate::dossier::larger;
@@ -66,6 +66,8 @@ struct MapUi {
     /// Carte à laquelle `layer` se rapporte.
     layer_map: String,
     selected: Option<String>,
+    /// Puzzle affiché après le clic sur un spawn PMC du Labyrinth.
+    labyrinth_chamber: Option<u8>,
     /// Le panneau d'affichage est ouvert.
     layers: bool,
     /// Quête à montrer dès que sa carte est affichée, et l'objectif s'il est connu.
@@ -107,7 +109,223 @@ struct Hit<'a> {
     photo: Option<Shot<'a>>,
     /// Ce que le clic droit peut cacher.
     what: Option<What>,
+    /// Chambre du Labyrinth associée à un spawn PMC.
+    labyrinth_chamber: Option<u8>,
 }
+
+const LABYRINTH: &str = "the-labyrinth";
+/// Toujours utiles dans le Labyrinthe : montrés dès l'arrivée.
+const LABYRINTH_KINDS: [Kind; 4] = [Kind::SpawnPmc, Kind::Lock, Kind::Switch, Kind::Hazard];
+const LABYRINTH_KEY_01: &str = "679baa2c61f588ae2b062a24";
+const LABYRINTH_KEY_02: &str = "679baa4f59b8961f370dd683";
+const LABYRINTH_KEY_03: &str = "679baa5a59b8961f370dd685";
+const LABYRINTH_KEY_04: &str = "679baa9091966fe40408f149";
+const LABYRINTH_VALVE: &str = "678fa929819ddc4c350c0317";
+const LABYRINTH_TORCH: &str = "67ab3d4b83869afd170fdd3f";
+
+fn labyrinth_chamber(game: &GameMap, marker: &Marker) -> Option<u8> {
+    if game.normalized_name != LABYRINTH || marker.kind != Kind::SpawnPmc {
+        return None;
+    }
+    // Les chambres 1 à 4 ont leur porte numérotée près du départ ; la cinquième n'en a pas.
+    let keys = [
+        LABYRINTH_KEY_01,
+        LABYRINTH_KEY_02,
+        LABYRINTH_KEY_03,
+        LABYRINTH_KEY_04,
+    ];
+    let mut nearest: Option<(f64, u8)> = None;
+    for (number, key) in (1..).zip(keys) {
+        let mut doors = game.markers.iter();
+        // Une porte absente des données : impossible de dire quelle chambre est la cinquième.
+        let door = doors.find(|m| m.kind == Kind::Lock && m.key == key)?;
+        let distance = flat(&marker.pos, &door.pos);
+        if nearest.is_none_or(|(least, _)| distance < least) {
+            nearest = Some((distance, number));
+        }
+    }
+    let near = nearest.filter(|(distance, _)| *distance <= 25.0);
+    Some(near.map_or(5, |(_, number)| number))
+}
+
+fn flat(a: &Pos, b: &Pos) -> f64 {
+    (a.x - b.x).hypot(a.z - b.z)
+}
+
+/// Points d'un objet propres à cette chambre : le chalumeau sert dans deux d'entre elles.
+fn labyrinth_points<'a>(
+    game: &GameMap,
+    spots: impl Iterator<Item = &'a Pos>,
+    item: &str,
+    chamber: u8,
+) -> Vec<&'a Pos> {
+    let uses = |number: u8| {
+        let mut guides = LABYRINTH_CHAMBERS.iter();
+        guides.any(|g| g.number == number && g.items.iter().any(|(id, ..)| *id == item))
+    };
+    let starts = game.markers.iter().filter_map(|m| {
+        let number = labyrinth_chamber(game, m)?;
+        uses(number).then_some((&m.pos, number))
+    });
+    let starts: Vec<_> = starts.collect();
+    spots
+        .filter(|spot| {
+            let nearest = starts
+                .iter()
+                .min_by(|a, b| flat(a.0, spot).total_cmp(&flat(b.0, spot)));
+            nearest.is_some_and(|(_, number)| *number == chamber)
+        })
+        .collect()
+}
+
+struct LabyrinthChamber {
+    number: u8,
+    name_fr: &'static str,
+    name_en: &'static str,
+    summary_fr: &'static str,
+    summary_en: &'static str,
+    steps_fr: &'static [&'static str],
+    steps_en: &'static [&'static str],
+    items: &'static [(&'static str, &'static str, &'static str, &'static str)],
+}
+
+const LABYRINTH_CHAMBERS: [LabyrinthChamber; 5] = [
+    LabyrinthChamber {
+        number: 1,
+        name_fr: "Bassin toxique",
+        name_en: "Toxic pool",
+        summary_fr: "Clé 01, puis le bouton dans la pièce latérale gauche.",
+        summary_en: "Key 01, then the button in the left side room.",
+        steps_fr: &[
+            "Trouver la clé 01 dans la chambre.",
+            "Ouvrir la porte de la pièce latérale gauche.",
+            "Presser le bouton au mur pour neutraliser le bassin.",
+        ],
+        steps_en: &[
+            "Find Key 01 in the chamber.",
+            "Unlock the door in the left side room.",
+            "Press the wall button to disable the pool hazard.",
+        ],
+        items: &[(
+            LABYRINTH_KEY_01,
+            "Clé 01",
+            "Key 01",
+            "https://raidsignal.com/items/key-01",
+        )],
+    },
+    LabyrinthChamber {
+        number: 2,
+        name_fr: "Vapeur",
+        name_en: "Steam",
+        summary_fr: "Clé 02, puis récupérer et installer la roue de vanne.",
+        summary_en: "Key 02, then find and install the valve handwheel.",
+        steps_fr: &[
+            "Trouver la clé 02 et ouvrir la porte rouge.",
+            "Monter au 2e étage et récupérer la roue de vanne.",
+            "Installer la roue sur le tuyau près de la porte jaune au 1er étage.",
+        ],
+        steps_en: &[
+            "Find Key 02 and unlock the red door.",
+            "Go to the second floor and pick up the valve handwheel.",
+            "Fit it to the pipe beside the yellow door on the first floor.",
+        ],
+        items: &[
+            (
+                LABYRINTH_KEY_02,
+                "Clé 02",
+                "Key 02",
+                "https://raidsignal.com/items/key-02",
+            ),
+            (
+                LABYRINTH_VALVE,
+                "Roue de vanne",
+                "Valve handwheel",
+                "https://raidsignal.com/items/valve-handwheel?mode=regular",
+            ),
+        ],
+    },
+    LabyrinthChamber {
+        number: 3,
+        name_fr: "Flammes",
+        name_en: "Fire",
+        summary_fr: "Clé 03, chalumeau BBQ-S43, porte de départ, bouton électrique.",
+        summary_en: "Key 03, BBQ-S43, starting door, electrical button.",
+        steps_fr: &[
+            "Trouver la clé 03 et ouvrir la porte du fond.",
+            "Récupérer le chalumeau BBQ-S43 dans la pièce ouverte.",
+            "Couper la porte au départ avec le chalumeau.",
+            "Presser le bouton de l'armoire électrique.",
+        ],
+        steps_en: &[
+            "Find Key 03 and unlock the far door.",
+            "Pick up the BBQ-S43 torch in the room beyond.",
+            "Use it to cut the starting door.",
+            "Press the button on the electrical cabinet.",
+        ],
+        items: &[
+            (
+                LABYRINTH_KEY_03,
+                "Clé 03",
+                "Key 03",
+                "https://raidsignal.com/items/key-03",
+            ),
+            (
+                LABYRINTH_TORCH,
+                "Chalumeau BBQ-S43",
+                "BBQ-S43 torch",
+                "https://raidsignal.com/items/bbq-s43-gas-torch",
+            ),
+        ],
+    },
+    LabyrinthChamber {
+        number: 4,
+        name_fr: "Piège à fusil à pompe",
+        name_en: "Shotgun trap",
+        summary_fr: "Clé 04, ramper jusqu'au levier, puis forcer la porte.",
+        summary_en: "Key 04, crawl to the lever, then breach the door.",
+        steps_fr: &[
+            "Trouver la clé 04 et ouvrir la deuxième porte.",
+            "Ramper dans la pièce adjacente.",
+            "Tirer le levier au mur, à gauche de la porte.",
+            "Forcer la porte pour sortir.",
+        ],
+        steps_en: &[
+            "Find Key 04 and unlock the second door.",
+            "Crawl into the connected room.",
+            "Pull the wall lever to the left of the door.",
+            "Breach the door to get out.",
+        ],
+        items: &[(
+            LABYRINTH_KEY_04,
+            "Clé 04",
+            "Key 04",
+            "https://raidsignal.com/items/key-04",
+        )],
+    },
+    LabyrinthChamber {
+        number: 5,
+        name_fr: "Flaque toxique",
+        name_en: "Toxic puddle",
+        summary_fr: "Chalumeau BBQ-S43 dans la pièce droite, cadenas rond à gauche, levier.",
+        summary_en: "BBQ-S43 in the right room, round lock to the left, lever.",
+        steps_fr: &[
+            "Trouver le chalumeau BBQ-S43 dans la pièce de droite.",
+            "Couper le cadenas de la porte ronde dans la pièce de gauche.",
+            "Tirer le levier au mur.",
+        ],
+        steps_en: &[
+            "Find the BBQ-S43 torch in the room on the right.",
+            "Cut the padlock on the round door in the room on the left.",
+            "Pull the wall lever.",
+        ],
+        items: &[(
+            LABYRINTH_TORCH,
+            "Chalumeau BBQ-S43",
+            "BBQ-S43 torch",
+            "https://raidsignal.com/items/bbq-s43-gas-torch",
+        )],
+    },
+];
 
 /// Ce qui est sous la souris au clic droit.
 #[derive(Clone, PartialEq)]
@@ -228,6 +446,7 @@ impl Overlay {
             layer: None,
             layer_map: String::new(),
             selected: None,
+            labyrinth_chamber: None,
             layers: false,
             goal: None,
             show_pin: false,
@@ -388,6 +607,7 @@ impl Overlay {
             state.settings.filter = settings.filter;
             state.settings.quests = settings.quests;
             state.settings.shown = settings.shown;
+            state.settings.labyrinth_off = settings.labyrinth_off;
             state.settings.bosses = settings.bosses;
             state.settings.loot = settings.loot;
             state.settings.opacity = settings.opacity;
@@ -696,7 +916,7 @@ impl MapFrame<'_> {
         heading(ui, title);
         ui.horizontal_wrapped(|ui| {
             for (kind, marker) in here {
-                let on = self.settings.shown.contains(&kind);
+                let on = self.kind_shown(kind, game);
                 let size = Vec2::new(TILE, 42.0);
                 let tile = tile(ui, size, on, kind_short(lang, kind), |painter, rect| {
                     let color = kind_color(kind);
@@ -716,8 +936,16 @@ impl MapFrame<'_> {
                         "Hover a door to see its photo, click to enlarge it.",
                     ));
                 }
+                if kind == Kind::SpawnPmc && game.normalized_name == LABYRINTH {
+                    hint.push('\n');
+                    hint.push_str(tr(
+                        lang,
+                        "Cliquer sur un spawn ouvre le guide de sa chambre.",
+                        "Click a spawn to open its chamber guide.",
+                    ));
+                }
                 if tile.on_hover_text(hint).clicked() {
-                    self.settings.toggle(kind);
+                    self.toggle_kind(kind, game);
                     if kind == Kind::Lock {
                         self.retry(&doors_key(&game.normalized_name));
                     }
@@ -829,9 +1057,14 @@ impl MapFrame<'_> {
         game: &GameMap,
         config: &MapConfig,
     ) {
+        if game.normalized_name != LABYRINTH {
+            map.labyrinth_chamber = None;
+        }
         if map.layer_map != config.key {
             map.layer_map.clone_from(&config.key);
             map.layer = None;
+            // Tout est rallumé à chaque arrivée.
+            self.settings.labyrinth_off.clear();
         }
         let Some(rules) = self.rules else { return };
         let mut quests = on_map(&data.game, rules, &game.id, self.filter());
@@ -862,6 +1095,9 @@ impl MapFrame<'_> {
         }
         let selected = map.selected.clone();
         self.map(ui, map, game, config, &quests);
+        if !self.settings.passthrough() {
+            self.labyrinth_guide(ui.ctx(), rect, map, game);
+        }
         // Un marqueur cliqué ouvre sa fiche, à la même place.
         map.layers &= map.selected.is_none() || map.selected == selected;
         if !self.settings.passthrough() {
@@ -873,6 +1109,195 @@ impl MapFrame<'_> {
             }
             self.status(ui.ctx(), rect, game);
             self.picture(ui.ctx(), rect, &mut map.tiles);
+        }
+    }
+
+    fn catalog(&self) -> Option<Arc<Catalog>> {
+        match self.shared.lock().catalog.as_ref() {
+            Some(Load::Ready(catalog)) => Some(Arc::clone(catalog)),
+            _ => None,
+        }
+    }
+
+    fn load_labyrinth_catalog(&self) {
+        let data = {
+            let state = self.shared.lock();
+            state
+                .catalog
+                .is_none()
+                .then(|| state.data.clone())
+                .flatten()
+        };
+        let Some(data) = data else { return };
+        let repaint = self.repaint.clone();
+        self.shared
+            .load_catalog(&data, self.cache.to_path_buf(), move || {
+                repaint.request_repaint_of(map_id());
+            });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn labyrinth_spots(
+        &self,
+        painter: &egui::Painter,
+        camera: Camera,
+        config: &MapConfig,
+        layer: Option<usize>,
+        game: &GameMap,
+        catalog: &Catalog,
+        chamber: u8,
+    ) {
+        let Some(guide) = LABYRINTH_CHAMBERS
+            .iter()
+            .find(|guide| guide.number == chamber)
+        else {
+            return;
+        };
+        for (id, name_fr, name_en, _) in guide.items {
+            let label = tr(self.lang(), name_fr, name_en);
+            let color = match *id {
+                LABYRINTH_VALVE => Color32::from_rgb(90, 195, 255),
+                LABYRINTH_TORCH => Color32::from_rgb(255, 142, 72),
+                _ => theme::GOLD,
+            };
+            let spots = catalog.spawns(id).iter();
+            let spots = spots.filter(|spot| spot.map == game.normalized_name);
+            for pos in labyrinth_points(game, spots.map(|s| &s.pos), id, chamber) {
+                let at = camera.to_screen(config.project(pos.x, pos.z));
+                if !painter.clip_rect().expand(15.0).contains(at) {
+                    continue;
+                }
+                let on = config.is_on(layer, pos.x, pos.z, pos.y, pos.y);
+                let color = color.gamma_multiply(if on { 1.0 } else { 0.3 });
+                painter.circle_stroke(at, 9.0, Stroke::new(1.5, Color32::from_black_alpha(220)));
+                painter.circle_filled(at, 5.0, color);
+                shadowed(painter, at + Vec2::new(0.0, 13.0), label, 10.0, color);
+            }
+        }
+    }
+
+    fn labyrinth_guide(
+        &self,
+        ctx: &egui::Context,
+        bounds: egui::Rect,
+        map: &mut MapUi,
+        game: &GameMap,
+    ) {
+        if game.normalized_name != LABYRINTH {
+            return;
+        }
+        let Some(number) = map.labyrinth_chamber else {
+            return;
+        };
+        let Some(guide) = LABYRINTH_CHAMBERS
+            .iter()
+            .find(|guide| guide.number == number)
+        else {
+            return;
+        };
+        let lang = self.lang();
+        // Jeté avec les cartes quand la langue ou le mode de jeu change.
+        self.load_labyrinth_catalog();
+        let catalog_state = self.shared.lock().catalog.clone();
+        let catalog = match &catalog_state {
+            Some(Load::Ready(catalog)) => Some(Arc::clone(catalog)),
+            _ => None,
+        };
+        let mut close = false;
+        let width = 340.0f32.min((bounds.width() - 24.0).max(200.0));
+        // Verrouillée, la fenêtre a son cadenas dans ce coin.
+        let top = if self.settings.locked { 52.0 } else { 12.0 };
+        egui::Area::new(egui::Id::unique("labyrinth-chamber-guide"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::new(bounds.right() - width - 12.0, bounds.top() + top))
+            .constrain_to(bounds)
+            .show(ctx, |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(width - 24.0);
+                    ui.horizontal(|ui| {
+                        ui.label(theme::title(
+                            format!(
+                                "{} {} — {}",
+                                tr(lang, "Chambre", "Chamber"),
+                                number,
+                                tr(lang, guide.name_fr, guide.name_en)
+                            ),
+                            15.0,
+                        ));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            close = cross(ui)
+                                .on_hover_text(tr(lang, "Fermer", "Close"))
+                                .clicked();
+                        });
+                    });
+                    ui.separator();
+                    let steps = match lang {
+                        Lang::Fr => guide.steps_fr,
+                        Lang::En => guide.steps_en,
+                    };
+                    for (index, step) in steps.iter().enumerate() {
+                        ui.label(format!("{}. {step}", index + 1));
+                    }
+                    ui.add_space(5.0);
+                    ui.label(
+                        RichText::new(tr(
+                            lang,
+                            "Points d'apparition possibles :",
+                            "Possible item spawn points:",
+                        ))
+                        .strong(),
+                    );
+                    if let Some(catalog) = &catalog {
+                        for (id, name_fr, name_en, reference) in guide.items {
+                            let spots = catalog.spawns(id).iter();
+                            let spots = spots.filter(|spot| spot.map == game.normalized_name);
+                            let spots = spots.map(|s| &s.pos);
+                            let count = labyrinth_points(game, spots, id, number).len();
+                            ui.label(format!(
+                                "{} · {} {}",
+                                tr(lang, name_fr, name_en),
+                                count,
+                                tr(lang, "points", "spots")
+                            ));
+                            ui.hyperlink_to(
+                                format!(
+                                    "{} — {}",
+                                    tr(lang, "Captures", "Screenshots"),
+                                    tr(lang, name_fr, name_en)
+                                ),
+                                reference,
+                            );
+                        }
+                        ui.label(
+                            RichText::new(tr(
+                                lang,
+                                "Repères issus des données de carte; apparitions non garanties.",
+                                "Map data spots; the item is not guaranteed to spawn.",
+                            ))
+                            .small()
+                            .color(GREY),
+                        );
+                    } else if let Some(Load::Failed(error)) = &catalog_state {
+                        ui.colored_label(GREY, error);
+                        if ui.button(tr(lang, "Réessayer", "Retry")).clicked() {
+                            self.shared.lock().catalog = None;
+                            self.load_labyrinth_catalog();
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new(tr(
+                                lang,
+                                "Chargement des emplacements…",
+                                "Loading item locations…",
+                            ))
+                            .small()
+                            .color(GREY),
+                        );
+                    }
+                });
+            });
+        if close {
+            map.labyrinth_chamber = None;
         }
     }
 
@@ -951,6 +1376,7 @@ impl MapFrame<'_> {
                 trader: None,
                 photo: None,
                 what: None,
+                labyrinth_chamber: None,
             });
         }
     }
@@ -1003,6 +1429,7 @@ impl MapFrame<'_> {
             trader: None,
             photo: container.photo.map(Shot::Cache),
             what: Some(What::Loot(container.loot)),
+            labyrinth_chamber: None,
         })
     }
 
@@ -1636,7 +2063,7 @@ impl MapFrame<'_> {
                 }
                 None => {
                     self.marker(
-                        &painter, camera, config, map.layer, marker, &short, &mut hits,
+                        &painter, camera, config, map.layer, game, marker, &short, &mut hits,
                     );
                 }
             }
@@ -1675,6 +2102,12 @@ impl MapFrame<'_> {
         if self.settings.quests {
             self.quest_markers(&painter, camera, config, map, game, quests, &mut hits);
         }
+        if game.normalized_name == LABYRINTH
+            && let Some(chamber) = map.labyrinth_chamber
+            && let Some(catalog) = self.catalog()
+        {
+            self.labyrinth_spots(&painter, camera, config, map.layer, game, &catalog, chamber);
+        }
         self.pinned(&painter, camera, config, map.layer, game, &mut hits);
         self.player(&painter, camera, config, game);
         let pins = self.far_exits(&painter, camera, config, game, &short);
@@ -1685,7 +2118,14 @@ impl MapFrame<'_> {
         hits.extend(container);
         let near = pointer.and_then(|pointer| {
             let distance = |hit: &&Hit| hit.at.distance(pointer);
-            let close = hits.iter().rev().filter(|h| distance(h) < REACH);
+            let close = hits.iter().rev().filter(|hit| {
+                let reach = if hit.labyrinth_chamber.is_some() {
+                    22.0
+                } else {
+                    REACH
+                };
+                distance(hit) < reach
+            });
             close.min_by(|a, b| distance(a).total_cmp(&distance(b)))
         });
         if response.secondary_clicked() {
@@ -1696,7 +2136,7 @@ impl MapFrame<'_> {
             map.menu = Some(what.unwrap_or(What::Ground));
         }
         if let Some(what) = map.menu.clone() {
-            response.context_menu(|ui| self.context(ui, map, config, quests, &what));
+            response.context_menu(|ui| self.context(ui, map, game, config, quests, &what));
         }
         let near = near.filter(|_| !response.context_menu_opened());
         if let Some(hit) = near {
@@ -1711,6 +2151,12 @@ impl MapFrame<'_> {
                 Some(Shot::Door(key)) => Some(key),
                 _ => None,
             };
+            if response.clicked()
+                && let Some(chamber) = hit.labyrinth_chamber
+            {
+                map.labyrinth_chamber = Some(chamber);
+                self.load_labyrinth_catalog();
+            }
             if let Some(Photo::Url(image, _)) = &photo {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 if response.clicked() {
@@ -1739,6 +2185,9 @@ impl MapFrame<'_> {
             if hit.quest.is_some() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
+            if hit.labyrinth_chamber.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
         }
         let pin = pointer
             .filter(|_| near.is_none())
@@ -1750,7 +2199,7 @@ impl MapFrame<'_> {
                     facts: self.exit_facts(game, pin.marker, pin.meters),
                     go: true,
                 };
-                let hit = self.plain_hit(pin.at, pin.marker);
+                let hit = self.plain_hit(pin.at, pin.marker, game);
                 tooltip(ui.ctx(), rect, &hit, about, &mut map.tiles, self.lang());
             }
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1777,6 +2226,7 @@ impl MapFrame<'_> {
         &mut self,
         ui: &mut egui::Ui,
         map: &mut MapUi,
+        game: &GameMap,
         config: &MapConfig,
         quests: &[QuestView],
         what: &What,
@@ -1800,8 +2250,8 @@ impl MapFrame<'_> {
                 {
                     self.open_item(key);
                 }
-                if self.settings.shown.contains(kind) && ui.button(hide).clicked() {
-                    self.settings.toggle(*kind);
+                if self.kind_shown(*kind, game) && ui.button(hide).clicked() {
+                    self.toggle_kind(*kind, game);
                 }
             }
             What::Boss(name) => {
@@ -1992,7 +2442,25 @@ impl MapFrame<'_> {
             }
             None if !self.all_exits && self.other_side(marker.kind, game) => false,
             _ if marker.kind == Kind::Boss => self.settings.bosses.contains(&marker.key),
-            _ => self.settings.shown.contains(&marker.kind),
+            _ => self.kind_shown(marker.kind, game),
+        }
+    }
+
+    /// Le Labyrinthe a ses propres interrupteurs, allumés à l'arrivée : ceux des autres cartes ne
+    /// changent pas.
+    fn kind_shown(&self, kind: Kind, game: &GameMap) -> bool {
+        if game.normalized_name == LABYRINTH && LABYRINTH_KINDS.contains(&kind) {
+            !self.settings.labyrinth_off.contains(&kind)
+        } else {
+            self.settings.shown.contains(&kind)
+        }
+    }
+
+    fn toggle_kind(&mut self, kind: Kind, game: &GameMap) {
+        if game.normalized_name == LABYRINTH && LABYRINTH_KINDS.contains(&kind) {
+            self.settings.toggle_labyrinth(kind);
+        } else {
+            self.settings.toggle(kind);
         }
     }
 
@@ -2106,7 +2574,9 @@ impl MapFrame<'_> {
         }
         // L'image ouverte se ferme d'abord.
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.shared.lock().picture.is_none() {
-            if map.layers {
+            if map.labyrinth_chamber.take().is_some() {
+                // Fermer d'abord la fiche du puzzle.
+            } else if map.layers {
                 map.layers = false;
             } else {
                 map.selected = None;
@@ -2191,6 +2661,7 @@ impl MapFrame<'_> {
         camera: Camera,
         config: &MapConfig,
         layer: Option<usize>,
+        game: &GameMap,
         marker: &'d Marker,
         short: &HashMap<&str, String>,
         hits: &mut Vec<Hit<'d>>,
@@ -2233,19 +2704,49 @@ impl MapFrame<'_> {
             let at = Pos2::new(x, at.y + BADGE / 2.0 + 3.0);
             shadowed(painter, at, name, 11.0, color);
         }
-        hits.push(self.plain_hit(at, marker));
+        hits.push(self.plain_hit(at, marker, game));
     }
 
     /// Marqueur survolé : son nom, sa sorte, et la photo à chercher.
-    fn plain_hit<'d>(&self, at: Pos2, marker: &'d Marker) -> Hit<'d> {
+    fn plain_hit<'d>(&self, at: Pos2, marker: &'d Marker, game: &GameMap) -> Hit<'d> {
         let door = marker.kind == Kind::Lock && !marker.key.is_empty();
+        let chamber = labyrinth_chamber(game, marker);
         let photo = if door {
             Some(Shot::Door(&marker.key))
         } else {
             is_exit(marker.kind).then_some(Shot::Exit(marker))
         };
         let kind = kind_name(self.lang(), marker.kind).to_owned();
-        let (title, lines) = if marker.name.is_empty() {
+        let (title, lines) = if let Some(chamber) = chamber {
+            let guide = &LABYRINTH_CHAMBERS[usize::from(chamber - 1)];
+            let title = format!(
+                "{} · {} {} — {}",
+                kind_name(self.lang(), marker.kind),
+                tr(self.lang(), "chambre", "chamber"),
+                chamber,
+                tr(self.lang(), guide.name_fr, guide.name_en)
+            );
+            let summary = tr(self.lang(), guide.summary_fr, guide.summary_en).to_owned();
+            let hint = tr(
+                self.lang(),
+                "Cliquer pour afficher les étapes et les points possibles.",
+                "Click to see the steps and possible item locations.",
+            )
+            .to_owned();
+            let steps = match self.lang() {
+                Lang::Fr => guide.steps_fr,
+                Lang::En => guide.steps_en,
+            };
+            let mut lines = vec![summary];
+            lines.extend(
+                steps
+                    .iter()
+                    .enumerate()
+                    .map(|(index, step)| format!("{}. {step}", index + 1)),
+            );
+            lines.push(hint);
+            (title, lines)
+        } else if marker.name.is_empty() {
             (kind, vec![])
         } else {
             (marker.name.clone(), vec![kind])
@@ -2260,6 +2761,7 @@ impl MapFrame<'_> {
             trader: None,
             photo,
             what: Some(What::Kind(marker.kind, door.then(|| marker.key.clone()))),
+            labyrinth_chamber: chamber,
         }
     }
 
@@ -2359,6 +2861,7 @@ impl MapFrame<'_> {
             trader: None,
             photo: None,
             what: Some(What::Boss(marker.key.clone())),
+            labyrinth_chamber: None,
         }
     }
 
@@ -2459,6 +2962,7 @@ impl MapFrame<'_> {
                     trader: Some(&quest.trader),
                     photo: None,
                     what: None,
+                    labyrinth_chamber: None,
                 });
             }
         }
@@ -3133,5 +3637,74 @@ mod tests {
         // De l'autre côté, ou sur le centre : sans effet.
         assert!(edge_point(frame, &[panel], Pos2::new(-900.0, 50.0)).x.abs() < 0.01);
         assert_eq!(edge_point(frame, &[frame], right).x, 200.0);
+    }
+
+    fn labyrinth() -> GameMap {
+        let marker = |kind, key: &str, x, z| Marker {
+            kind,
+            name: String::new(),
+            key: key.into(),
+            names: Vec::new(),
+            pos: Pos { x, y: 0.0, z },
+            bottom: 0.0,
+            top: 0.0,
+            outline: Vec::new(),
+            spawn: None,
+        };
+        // Places des données de tarkov.dev.
+        let markers = vec![
+            marker(Kind::Lock, LABYRINTH_KEY_01, -31.0, 58.9),
+            marker(Kind::Lock, LABYRINTH_KEY_02, -2.5, -34.2),
+            marker(Kind::Lock, LABYRINTH_KEY_03, -30.1, -15.5),
+            marker(Kind::Lock, LABYRINTH_KEY_04, 17.1, 62.9),
+            marker(Kind::SpawnPmc, "", -37.4, 73.8),
+            marker(Kind::SpawnPmc, "", 6.0, -33.5),
+            marker(Kind::SpawnPmc, "", -50.3, -15.9),
+            marker(Kind::SpawnPmc, "", 23.4, 51.9),
+            marker(Kind::SpawnPmc, "", 42.9, 31.5),
+        ];
+        GameMap {
+            id: String::new(),
+            name: String::new(),
+            normalized_name: LABYRINTH.into(),
+            name_id: None,
+            scene_path: None,
+            markers,
+            bosses: Vec::new(),
+            containers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn each_labyrinth_start_has_its_chamber() {
+        let mut game = labyrinth();
+        let chambers = |game: &GameMap| {
+            let all = game.markers.iter().filter(|m| m.kind == Kind::SpawnPmc);
+            all.map(|m| labyrinth_chamber(game, m)).collect::<Vec<_>>()
+        };
+        assert_eq!(chambers(&game), [1, 2, 3, 4, 5].map(Some));
+        // Sans l'une des portes, rien n'est affirmé.
+        game.markers.remove(0);
+        assert_eq!(chambers(&game), [None; 5]);
+    }
+
+    #[test]
+    fn a_torch_belongs_to_one_chamber() {
+        let game = labyrinth();
+        let at = |x, z| Pos { x, y: 0.0, z };
+        // Le dernier est plus près du départ de la chambre 4, qui ne s'en sert pas.
+        let spots = [
+            at(-27.8, -15.2),
+            at(-41.4, -18.2),
+            at(37.2, 45.2),
+            at(33.9, 55.9),
+        ];
+        let found = |chamber| {
+            let found = labyrinth_points(&game, spots.iter(), LABYRINTH_TORCH, chamber);
+            found.iter().map(|p| p.x).collect::<Vec<_>>()
+        };
+        assert_eq!(found(3), [-27.8, -41.4]);
+        assert_eq!(found(5), [37.2, 33.9]);
+        assert!(found(4).is_empty());
     }
 }
