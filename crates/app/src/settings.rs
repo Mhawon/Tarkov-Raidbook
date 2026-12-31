@@ -70,6 +70,8 @@ pub struct Settings {
     pub track: bool,
     /// Proposer un rapport à la fin de chaque partie.
     pub raid_report: bool,
+    /// Résumer par-dessus le jeu les quêtes prises ou rendues hors partie.
+    pub quest_news: bool,
     /// Recentrer alors la carte sur soi.
     pub follow: bool,
     /// Puis mettre la capture à la corbeille.
@@ -156,6 +158,7 @@ impl Default for Settings {
             close_after_raid: false,
             track: true,
             raid_report: true,
+            quest_news: true,
             follow: true,
             clean_shots: true,
             read_exits: true,

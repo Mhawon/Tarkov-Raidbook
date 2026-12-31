@@ -626,6 +626,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             }
         }
         changed |= take_history(shared, &mut unsent);
+        changed |= place_news(shared);
         changed |= take_raids(shared);
         send_quests(shared, &mut unsent);
         if changed {
@@ -633,6 +634,17 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         }
         std::thread::sleep(PERIOD);
     }
+}
+
+/// Le résumé des quêtes n'apparaît que par-dessus le jeu.
+fn place_news(shared: &Shared) -> bool {
+    if shared.lock().news.is_none() {
+        return false;
+    }
+    let area = platform::game_in_front().then(platform::front_area);
+    let mut state = shared.lock();
+    let over = state.news.take_if(|n| n.over()).is_some();
+    over || state.news.as_mut().is_some_and(|n| n.place(area.flatten()))
 }
 
 /// Relit les anciennes sessions, sur un fil à part. Ce qui arrive entre-temps attend sa fin : les
@@ -707,6 +719,7 @@ fn take_history(shared: &Shared, unsent: &mut Unsent) -> bool {
         }
         let changed = state.apply_events(mode, &events);
         any |= !changed.is_empty();
+        state.announce(mode, &changed);
         let closed = changed.into_iter().filter(|e| e.state != QuestState::Taken);
         unsent.extend(closed.map(|e| (mode, (e.id, Some(e.state)))));
     }

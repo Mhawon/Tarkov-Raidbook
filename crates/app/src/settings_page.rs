@@ -120,6 +120,7 @@ impl App {
             current.game_dir = settings.game_dir;
             current.track = settings.track;
             current.raid_report = settings.raid_report;
+            current.quest_news = settings.quest_news;
             current.follow = settings.follow;
             current.clean_shots = settings.clean_shots;
             current.read_exits = settings.read_exits;
@@ -166,15 +167,31 @@ impl App {
             tr(
                 lang,
                 "Quêtes prises, rendues ou échouées, étapes terminées et lieux visités, d'après les \
-                 journaux du jeu, ses notifications à l'écran et la position. En cas de doute, la \
-                 carte pose la question.",
+                 journaux du jeu, ses notifications à l'écran et la position. En cas de doute, rien \
+                 n'est validé : le résumé de fin de partie le signale.",
                 "Quests taken, completed or failed, steps done and places visited, from the game's \
-                 logs, its on-screen notifications and the position. If in doubt, the map asks.",
+                 logs, its on-screen notifications and the position. If in doubt, nothing is \
+                 completed: the end of raid summary tells.",
             ),
         );
         if settings.auto_quests {
             self.trial(ui, lang, facts.trial);
         }
+        toggle(
+            ui,
+            &mut settings.quest_news,
+            tr(
+                lang,
+                "Résumé des quêtes hors partie",
+                "Quest summary out of raid",
+            ),
+            tr(
+                lang,
+                "Afficher quelques secondes par-dessus le jeu chaque quête prise, rendue ou \
+                 échouée.",
+                "Show each quest taken, completed or failed over the game for a few seconds.",
+            ),
+        );
         toggle(
             ui,
             &mut settings.raid_report,
