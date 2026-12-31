@@ -248,7 +248,8 @@ pub fn show(
                 let quests = !lines.is_empty() || !changes.is_empty();
                 let kills = raid.kills.as_ref().is_some_and(|k| !k.is_empty());
                 let width = ui.available_width();
-                if quests && kills && width >= 900.0 {
+                // Une longue liste de quêtes ne doit pas repousser le reste tout en bas.
+                if quests && (kills || !raid.stats.is_empty()) && width >= 760.0 {
                     const GAP: f32 = 28.0;
                     let side = (width - GAP) / 2.0;
                     ui.horizontal_top(|ui| {
@@ -261,15 +262,19 @@ pub fn show(
                         ui.vertical(|ui| {
                             ui.set_width(side);
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            raid_sheet::kills(ui, shared, data, tiles, lang, &raid);
+                            // À part : le tableau colle ses lignes.
+                            ui.vertical(|ui| {
+                                raid_sheet::kills(ui, shared, data, tiles, lang, &raid);
+                            });
+                            raid_sheet::stats(ui, lang, &raid);
                         });
                     });
                 } else {
                     progress(ui, shared, card, tiles, &changes, &lines, settled);
                     // À part : le tableau colle ses lignes.
                     ui.vertical(|ui| raid_sheet::kills(ui, shared, data, tiles, lang, &raid));
+                    raid_sheet::stats(ui, lang, &raid);
                 }
-                raid_sheet::stats(ui, lang, &raid);
             });
         });
     // Avant l'issue, ce qu'elle validera ; après, tout ce que la partie a donné.
@@ -395,6 +400,7 @@ fn progress(
     settled: Option<&Settled>,
 ) {
     let lang = card.settings.lang;
+    let notices = shared.lock().open_notices();
     if !changes.is_empty() {
         section(ui, tr(lang, "D'après le jeu", "From the game"));
         for (quest, state) in changes {
@@ -438,8 +444,25 @@ fn progress(
             );
             raid_sheet::note(ui, text);
         }
-        for steps in mine.chunk_by(|a, b| a.quest.id == b.quest.id) {
+        // Celles où le jeu a annoncé une étape sans dire laquelle passent devant.
+        let mut quests: Vec<_> = mine.chunk_by(|a, b| a.quest.id == b.quest.id).collect();
+        let unsure = |steps: &[&Line]| {
+            group == Group::Left && notices.iter().any(|n| n.quest == steps[0].quest.id)
+        };
+        quests.sort_by_key(|steps| !unsure(steps));
+        for steps in quests {
             quest_card(ui, tiles, steps[0].quest, None, lang, |ui| {
+                if unsure(steps) {
+                    let text = tr(
+                        lang,
+                        "Le jeu a annoncé une étape terminée, sans dire laquelle.",
+                        "The game announced a completed step without saying which one.",
+                    );
+                    let frame = Frame::new().inner_margin(Margin::symmetric(19, 4));
+                    frame.show(ui, |ui| {
+                        ui.label(RichText::new(text).size(13.0).color(theme::GOLD));
+                    });
+                }
                 for step in steps {
                     step_line(ui, shared, card, step, settled.is_some());
                 }

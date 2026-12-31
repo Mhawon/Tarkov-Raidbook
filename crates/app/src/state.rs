@@ -19,6 +19,7 @@ use crate::journal::Past;
 use crate::market::Market;
 use crate::position::Fix;
 use crate::prices::Prices;
+use crate::quest_hud::News;
 use crate::report::{Group, Outcome, Report, Settled, Start, outcome};
 use crate::settings::{Pending, Settings};
 use crate::store;
@@ -308,6 +309,8 @@ pub struct State {
     echoes: Vec<(String, Instant)>,
     /// Notifications dont l'étape reste à préciser.
     pub notices: Vec<Notice>,
+    /// Quêtes prises ou rendues hors partie, à résumer par-dessus le jeu.
+    pub news: Option<News>,
     pub trial: Trial,
     /// Nombre de positions reçues, pour repérer une nouvelle.
     pub fixes: u64,
@@ -418,6 +421,14 @@ impl State {
         changed
     }
 
+    /// Prépare le résumé des quêtes que les journaux viennent d'annoncer. En partie, rien ne doit
+    /// apparaître par-dessus le jeu.
+    pub fn announce(&mut self, mode: GameMode, changed: &[QuestEvent]) {
+        if self.settings.quest_news && self.raid.is_none() && mode == self.settings.mode {
+            self.news = News::add(self.news.take(), mode, changed);
+        }
+    }
+
     /// Une quête faite ou échouée n'attend plus la fin de la partie.
     pub fn forget_pending(&mut self, mode: GameMode, changes: &[(String, Option<QuestState>)]) {
         let pending = &mut self.settings.pending_mut(mode).quests;
@@ -491,6 +502,7 @@ impl State {
 
     /// Nouvelle partie : rien de la précédente ne vaut encore.
     pub fn new_raid(&mut self) {
+        self.news = None;
         // Transit : la partie continue sur une autre carte.
         if self.raid.is_some()
             && let (Some(start), Some(map)) = (&mut self.start, &self.raid_map)
@@ -800,6 +812,7 @@ impl Shared {
             visits: Vec::new(),
             echoes: Vec::new(),
             notices: Vec::new(),
+            news: None,
             trial: Trial::Off,
             fixes: 0,
             wiki: HashMap::new(),
@@ -1085,6 +1098,18 @@ impl Shared {
             other.steps.retain(|id| *id != step.id);
         }
         state.notices.retain(|n| !n.steps.is_empty());
+        // Après la partie, l'issue est déjà reportée : plus rien ne viendrait valider l'attente.
+        let settled = state.settled.as_ref().filter(|s| s.mode == notice.mode);
+        let outcome = settled.map(|s| s.survived);
+        if state.raid.is_none()
+            && let Some(survived) = outcome
+        {
+            drop(state);
+            if survived || step.immediate() {
+                self.set_objective(&step.id, true);
+            }
+            return;
+        }
         let now = state.settle(notice.mode, step, true);
         drop(state);
         if now {
@@ -1658,6 +1683,44 @@ mod tests {
         let state = shared.lock();
         assert_eq!(state.ended_raid().unwrap().end, Some(End::Killed));
         assert!(state.report.is_none());
+    }
+
+    #[test]
+    fn a_step_named_after_the_raid_follows_its_outcome() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, _commands) = shared(dir.path());
+        let step = Objective {
+            id: "o".into(),
+            text: String::new(),
+            kind: "visit".into(),
+            optional: false,
+            count: 1,
+            maps: Vec::new(),
+            places: Vec::new(),
+            needs: Vec::new(),
+            same_raid: true,
+        };
+        let answer = |survived| {
+            let notice = Notice {
+                mode: MODE,
+                quest: "q".into(),
+                steps: vec!["o".into()],
+                at: Instant::now(),
+            };
+            shared.lock().settled = Some(Settled {
+                mode: MODE,
+                survived,
+                ..Settled::default()
+            });
+            shared.answer(&notice, Some(&step));
+            let state = shared.lock();
+            assert!(state.settings.pending(MODE).is_empty());
+            let record = state.profile().objectives.get("o");
+            record.is_some_and(|o| o.complete)
+        };
+        // Mort : une étape qui demandait de sortir est perdue.
+        assert!(!answer(false));
+        assert!(answer(true));
     }
 
     #[test]

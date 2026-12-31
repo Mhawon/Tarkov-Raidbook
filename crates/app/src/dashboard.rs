@@ -685,7 +685,7 @@ fn quest_gains(
 }
 
 /// « 45k », « 1,2M » : une ligne de liste n'a pas la place du nombre entier.
-fn short(lang: Lang, count: u32) -> String {
+pub fn short(lang: Lang, count: u32) -> String {
     let text = match count {
         0..1_000 => return count.to_string(),
         1_000..1_000_000 => return format!("{}k", (count + 500) / 1_000),

@@ -16,7 +16,7 @@ use crate::dashboard::signed;
 use crate::overlay::wake;
 use crate::report::{Report, Settled, completed};
 use crate::settings::{Pending, Settings};
-use crate::state::{Focus, Page, Shared, Wiki};
+use crate::state::{Focus, Shared, Wiki};
 use crate::text::{tr, trader_name};
 use crate::theme;
 use crate::tiles::{Image, Tiles};
@@ -81,6 +81,8 @@ impl Card<'_> {
     }
 
     /// Ce qui attend la fin de la partie, et l'annulation des dernières validations.
+    ///
+    /// Dans le tableau de bord seulement : la carte ne demande rien et n'annonce rien.
     pub fn raid_bar(&self, ui: &mut egui::Ui, data: &Dataset) {
         let lang = self.lang();
         let mode = self.settings.mode;
@@ -125,13 +127,12 @@ impl Card<'_> {
             let raid = state.raid.is_some();
             (raid, report.is_some_and(asks), state.settled.clone())
         };
-        // Le tableau de bord montre déjà le rapport, qui pose la même question.
-        let dashboard = self.ctx.viewport_id() == egui::ViewportId::ROOT;
         let settled = settled.filter(|s| !s.hidden && s.mode == self.settings.mode);
         if let Some(settled) = settled {
             self.raid_settled(ui, &settled);
         }
-        if report && dashboard || pending.is_empty() && !report {
+        // Le rapport pose déjà la même question.
+        if report || pending.is_empty() {
             return;
         }
         let frame = Frame::new()
@@ -166,14 +167,7 @@ impl Card<'_> {
                 }
                 return;
             }
-            ui.horizontal_wrapped(|ui| {
-                self.raid_answers(ui);
-                let text = tr(lang, "Détail", "Details");
-                if report && ui.button(text).clicked() {
-                    self.shared.lock().open_page(Page::Quests);
-                    self.changed();
-                }
-            });
+            ui.horizontal_wrapped(|ui| self.raid_answers(ui));
         });
     }
 

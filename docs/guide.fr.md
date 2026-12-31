@@ -139,7 +139,7 @@ Les journaux du jeu et tarkov.dev ne donnent pas l'avancement de l'histoire : il
 
 - Sur la carte, `Q` replie ou déplie les noms des quêtes ; un clic sur un nom ou un marqueur ouvre la fiche.
 - **C'est fait** : la quête est validée tout de suite, avec « Annuler », si rien ne dépend de l'extraction. Sinon elle attend la fin de la partie, même après un redémarrage.
-- **Fin de partie** : l'issue est lue sur l'écran de résultat du jeu. Survivant, ce qui attendait est validé ; mort, c'est à refaire. La carte l'annonce en une ligne, avec de quoi corriger. Si l'issue n'a pas pu être lue, ou si elle ne suffit pas, « Sortie réussie ? » est posée sur la carte et dans le tableau de bord. En attendant, « En attente de l'extraction » range les étapes sous leur quête ; un clic sur un nom ou une étape l'affiche sur la bonne carte.
+- **Fin de partie** : l'issue est lue sur l'écran de résultat du jeu. Survivant, ce qui attendait est validé ; mort, c'est à refaire. Si l'issue n'a pas pu être lue, ou si elle ne suffit pas, « Sortie réussie ? » est posée dans le tableau de bord. La carte, elle, ne demande et n'annonce jamais rien. En attendant, dans le tableau de bord, « En attente de l'extraction » range les étapes sous leur quête ; un clic sur un nom ou une étape l'affiche sur la bonne carte.
 - Un point de quête montre l'objet à poser ou à trouver, sinon la clé ou l'arme demandée.
 - En haut à gauche, les objets à emmener pour les quêtes de la carte : clés, objets à poser, armes. La flèche à gauche les replie. Un « + » signale que d'autres objets conviennent.
 - Barre du haut : la carte, « Affichage », « Tableau de bord », « Verrouiller », ⟳, ⚙ et la croix. Quand la fenêtre est étroite, les libellés deviennent des symboles.
@@ -166,8 +166,12 @@ Sur la carte, la fiche d'une quête ne montre que les étapes de cette carte ; l
 Un seul réglage, « Suivi automatique des quêtes », dans « Réglages », « Suivi automatique » : quêtes prises, rendues ou échouées, étapes terminées et lieux visités. Actif par défaut. Le bouton « Tester » mesure le temps d'une lecture sur ce PC.
 
 - Pendant une partie, la notification « Objectif secondaire terminé : … », en bas à droite du jeu, est lue et l'étape validée, ou mise en attente s'il faut encore s'extraire.
-- Le jeu donne le nom de la quête, pas l'étape. Si plusieurs peuvent convenir, une position récente (capture d'écran du jeu) les départage ; sinon, la carte demande laquelle est faite.
+- Le jeu donne le nom de la quête, pas l'étape. Si plusieurs peuvent convenir, une position récente (capture d'écran du jeu) les départage ; sinon, rien n'est validé, et le résumé de fin de partie met cette quête en tête pour cocher la bonne étape.
 - La carte ne doit pas recouvrir la notification.
+
+### Quêtes prises ou rendues hors partie
+
+Quand les journaux du jeu annoncent une quête prise, terminée ou échouée hors partie, un résumé s'affiche une douzaine de secondes en bas à droite du jeu : étapes, cartes et objets à emmener pour une quête prise ; gains et quêtes ouvertes pour une quête terminée. Au-delà de deux quêtes à la fois, seuls leurs noms sont donnés. Il laisse passer la souris et s'efface seul. Désactivable dans « Suivi automatique ».
 
 ### Résumé de fin de partie
 
@@ -184,9 +188,9 @@ Si l'issue n'a pas été lue, cocher ce qui a été fait, puis répondre à « S
 
 La question reste aussi posée pour « Touriste », qui suffit à certaines étapes et pas à d'autres. Si l'issue est lue sans savoir si la partie était en PMC ou en Scav, il reste à cliquer sur « Valider ».
 
-Si le jeu se ferme en pleine partie, celle-ci est considérée comme finie. Si l'outil la croit encore en cours, « Partie terminée », dans « Réglages », « Application », ou sur la carte quand une étape attend, la clôt.
+Si le jeu se ferme en pleine partie, celle-ci est considérée comme finie. Si l'outil la croit encore en cours, « Partie terminée », dans « Réglages », « Application », ou dans le tableau de bord quand une étape attend, la clôt.
 
-Le résumé ne passe pas devant le jeu ; la carte, si elle est ouverte, pose la même question, avec « Détail » pour l'ouvrir. Réglable dans « Suivi automatique ».
+Les éliminations et les statistiques sont à droite des quêtes. Le résumé ne passe pas devant le jeu. Réglable dans « Suivi automatique ».
 
 ### Résumé et historique des parties
 
@@ -208,7 +212,7 @@ La capture va ensuite à la corbeille. Seules sont concernées celles prises pen
 
 « Effacer le trajet », au clic droit sur la carte, repart de zéro. Le trajet s'efface aussi au chargement de chaque partie.
 
-Une capture prise dans la zone d'un lieu à visiter valide cet objectif, si la quête est prise et la partie en cours. Un bouton « Annuler » permet de revenir en arrière. S'il faut aussi s'extraire, ou tout faire en une partie, l'objectif attend la fin de la partie. Réglable dans « Suivi automatique ».
+Une capture prise dans la zone d'un lieu à visiter valide cet objectif, si la quête est prise et la partie en cours. Un bouton « Annuler », dans le tableau de bord, permet de revenir en arrière. S'il faut aussi s'extraire, ou tout faire en une partie, l'objectif attend la fin de la partie. Réglable dans « Suivi automatique ».
 
 Chaque extraction ou transit a son icône : porte, double flèche pour un transit, véhicule, train, fusée verte, ou deux personnages quand il faut un PMC et un Scav. Au survol : nom complet, distance si la position est connue, conditions (prix, clé, équipement interdit…) et photo du lieu, d'après le wiki. Un clic agrandit la photo.
 

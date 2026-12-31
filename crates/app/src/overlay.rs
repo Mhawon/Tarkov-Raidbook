@@ -1103,7 +1103,7 @@ impl MapFrame<'_> {
         if !self.settings.passthrough() {
             if map.layers {
                 self.layers(ui.ctx(), rect, map, game, config);
-            } else if let Some(places) = self.corner(ui.ctx(), rect, map, &quests, data, game) {
+            } else if let Some(places) = self.corner(ui.ctx(), rect, map, &quests, game) {
                 self.go_to(rect, map, config, &places);
                 ui.ctx().request_repaint();
             }
@@ -1719,15 +1719,14 @@ impl MapFrame<'_> {
         shown.map(|(o, _)| *o).collect()
     }
 
-    /// Coin en haut à gauche : objets à emmener, fin de partie, puis noms des quêtes ou fiche de
-    /// celle qui est choisie.
+    /// Coin en haut à gauche : objets à emmener, puis noms des quêtes ou fiche de celle qui est
+    /// choisie. Aucune question ni annonce : elles sont dans le tableau de bord.
     fn corner<'d>(
         &mut self,
         ctx: &egui::Context,
         rect: egui::Rect,
         map: &mut MapUi,
         quests: &[QuestView<'d>],
-        data: &Dataset,
         game: &GameMap,
     ) -> Option<Vec<&'d Place>> {
         let lang = self.lang();
@@ -1742,7 +1741,6 @@ impl MapFrame<'_> {
             let size = if rect.width() < 430.0 { 28.0 } else { 40.0 };
             self.needs(ui, map, quests, size);
             ui.set_max_width(290.0);
-            self.card().raid_bar(ui, data);
             let height = (rect.height() - 300.0).max(80.0);
             let selected = quests
                 .iter()

@@ -13,6 +13,7 @@ use crate::overlay::{self, Overlay, wake};
 use crate::platform;
 use crate::price_window::PriceWindow;
 use crate::profile_panel;
+use crate::quest_hud::{self, QuestHud};
 use crate::scan_hud::{self, ScanHud};
 use crate::settings::{DASHBOARD_SIZE, DEFAULT_POSITION, Settings};
 use crate::settings_page::Tab;
@@ -65,6 +66,9 @@ pub struct App {
     /// Onglet ouvert dans les réglages.
     pub(crate) tab: Tab,
     setup: Setup,
+    quest_hud: QuestHud,
+    /// Fenêtre du résumé des quêtes, tant qu'il est à l'écran.
+    news: Option<egui::ViewportBuilder>,
     /// Lancé depuis un dossier réseau.
     pub(crate) network: bool,
     /// Vérifier que la fenêtre est sur un écran.
@@ -90,6 +94,7 @@ impl App {
         let overlay = Overlay::new(shared.clone(), dir.join("cache"), ctx.clone());
         let dashboard = Dashboard::new(shared.clone(), dir.join("cache"), ctx.clone());
         let price_window = PriceWindow::new(shared.clone(), dir.join("cache"));
+        let quest_hud = QuestHud::new(shared.clone(), dir.join("cache"));
         let scan_hud = ScanHud::new(shared.clone(), dir.join("cache"));
         Self {
             shared,
@@ -111,6 +116,8 @@ impl App {
             saved_profiles,
             tab: Tab::default(),
             setup: Setup::default(),
+            quest_hud,
+            news: None,
             network: std::env::current_exe().is_ok_and(|exe| platform::on_network(&exe)),
             check_screen: true,
         }
@@ -204,6 +211,15 @@ impl App {
                 self.listening.take_if(|action| *action == Action::Prices);
             }
         }
+        let news = state.news.as_ref().filter(|n| !n.over());
+        // Le panneau de lecture prend la même place.
+        let news = news.filter(|_| !state.session.as_ref().is_some_and(|s| s.running));
+        let area = news.and_then(|n| n.area);
+        if self.news.is_some() != area.is_some() {
+            self.news = area.map(|area| quest_hud::window(area, ctx.pixels_per_point()));
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
         // Seulement quand le jeu est devant.
         let session = state.session.as_ref().filter(|s| s.running);
         let area = session.and_then(|s| s.area);
@@ -289,6 +305,9 @@ impl eframe::App for App {
         }
         if let Some(hud) = self.hud.clone() {
             self.scan_hud.show(&ctx, hud);
+        }
+        if let Some(news) = self.news.clone() {
+            self.quest_hud.show(&ctx, news);
         }
         if let Some(window) = self.prices.clone() {
             self.price_window.show(&ctx, window);
