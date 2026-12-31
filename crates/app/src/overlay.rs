@@ -195,8 +195,8 @@ impl Camera {
 }
 
 /// La carte, sans bordure et par-dessus le jeu.
-pub fn viewport(position: [f32; 2], size: [f32; 2]) -> egui::ViewportBuilder {
-    egui::ViewportBuilder::default()
+pub fn viewport(position: [f32; 2], size: [f32; 2], always_on_top: bool) -> egui::ViewportBuilder {
+    let window = egui::ViewportBuilder::default()
         .with_title(TITLE)
         .with_position(position)
         .with_inner_size(size)
@@ -205,11 +205,15 @@ pub fn viewport(position: [f32; 2], size: [f32; 2]) -> egui::ViewportBuilder {
         .with_transparent(true)
         .with_resizable(true)
         .with_has_shadow(false)
-        .with_always_on_top()
         // Le tableau de bord y est déjà.
         .with_taskbar(false)
         // Le jeu garde le clavier ; `State::activate` le prend quand il le faut.
-        .with_active(false)
+        .with_active(false);
+    if always_on_top {
+        window.with_always_on_top()
+    } else {
+        window
+    }
 }
 
 impl Overlay {

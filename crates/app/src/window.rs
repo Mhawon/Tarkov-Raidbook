@@ -171,7 +171,7 @@ impl App {
         if self.map.is_some() != state.visible {
             self.map = state.visible.then(|| {
                 let settings = &state.settings;
-                overlay::viewport(settings.position, settings.size)
+                overlay::viewport(settings.position, settings.size, settings.always_on_top)
             });
             if state.visible {
                 self.overlay.opening(ctx);

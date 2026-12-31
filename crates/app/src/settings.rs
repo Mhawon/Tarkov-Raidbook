@@ -110,6 +110,9 @@ pub struct Settings {
     pub locked_opacity: f32,
     /// La fenêtre ne bouge plus et n'a plus de barre ; la carte reste utilisable.
     pub locked: bool,
+    /// Garder la fenêtre de la carte au-dessus des autres fenêtres.
+    #[serde(default = "default_always_on_top")]
+    pub always_on_top: bool,
     /// Verrouillée, elle laisse aussi passer la souris : seul le raccourci la reprend.
     pub click_through: bool,
     /// Nom normalisé de la carte affichée.
@@ -175,6 +178,7 @@ impl Default for Settings {
             opacity: 0.95,
             locked_opacity: 0.6,
             locked: false,
+            always_on_top: true,
             click_through: false,
             map: "customs".to_owned(),
             style: Style::default(),
@@ -193,6 +197,10 @@ impl Default for Settings {
             shown: vec![Kind::ExtractPmc, Kind::ExtractShared, Kind::Transit],
         }
     }
+}
+
+fn default_always_on_top() -> bool {
+    true
 }
 
 impl Settings {

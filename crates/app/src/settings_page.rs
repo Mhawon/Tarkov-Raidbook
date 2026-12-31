@@ -1,6 +1,8 @@
 //! Page des réglages : des onglets, puis une ligne par réglage, la commande à droite.
 
-use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Stroke, Vec2, ViewportCommand};
+use eframe::egui::{
+    self, Align, Color32, Layout, RichText, Sense, Stroke, Vec2, ViewportCommand, WindowLevel,
+};
 use tmo_core::{GameMode, Lang, Release};
 
 use crate::engine::Command;
@@ -131,7 +133,19 @@ impl App {
             current.far_names = settings.far_names;
             current.locked_opacity = settings.locked_opacity;
             current.click_through = settings.click_through;
+            current.always_on_top = settings.always_on_top;
             current.prices = settings.prices;
+        }
+        if settings.always_on_top != before.always_on_top {
+            let level = if settings.always_on_top {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            };
+            ctx.send_viewport_cmd_to(
+                crate::overlay::map_id(),
+                ViewportCommand::WindowLevel(level),
+            );
         }
         if reload {
             self.shared.send(Command::Configure);
@@ -750,6 +764,16 @@ fn map(ui: &mut egui::Ui, settings: &mut Settings) {
             "Close when the raid ends",
         ),
         "",
+    );
+    toggle(
+        ui,
+        &mut settings.always_on_top,
+        tr(lang, "Toujours au-dessus", "Always on top"),
+        tr(
+            lang,
+            "Garder la fenêtre de la carte devant les autres fenêtres.",
+            "Keep the map window above other windows.",
+        ),
     );
     let title = tr(lang, "Noms des lieux", "Place names");
     toggle(ui, &mut settings.labels, title, "");
