@@ -5,6 +5,7 @@ use crate::cache::Store;
 use crate::game::{GameData, Kind, Texts, Trader};
 use crate::hideout::Station;
 use crate::maps::{self, MapConfig, Point};
+use crate::plan;
 
 const CONFIG_URL: &str =
     "https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json";
@@ -13,15 +14,6 @@ const BUNDLED_CONFIG: &[u8] = include_bytes!("../../../assets/maps.json");
 /// Cartes que tarkov.dev n'a pas encore dessinées, au même format. End of the Line : plan à plat
 /// tracé pour l'outil, d'après celui du jeu, à un ou deux mètres près.
 const EXTRA_CONFIG: &[u8] = include_bytes!("../../../assets/extra_maps.json");
-/// Début de l'adresse d'un fond livré avec l'outil.
-pub(crate) const BUILTIN: &str = "builtin:";
-
-pub(crate) fn builtin(url: &str) -> Option<&'static str> {
-    match url.strip_prefix(BUILTIN)? {
-        "end_of_the_line.svg" => Some(include_str!("../../../assets/end_of_the_line.svg")),
-        _ => None,
-    }
-}
 
 pub struct Dataset {
     pub configs: Vec<MapConfig>,
@@ -83,13 +75,29 @@ impl Resource {
 
 /// Une ressource seule (un SVG, par exemple), mise en cache aussitôt.
 pub fn load_resource(fetcher: &dyn Fetcher, store: &Store, url: &str) -> Result<Vec<u8>, Error> {
-    if let Some(svg) = builtin(url) {
-        return Ok(svg.as_bytes().to_vec());
+    if url == plan::URL {
+        return Ok(plan::load(fetcher, store));
     }
     let name = url.split("://").last().unwrap_or(url);
     let resource = fetch(fetcher, store, name, url)?;
     resource.keep(store);
     Ok(resource.body)
+}
+
+/// Fichier traduit par `read` ; s'il n'est pas reconnu, celui du cache sert et n'est pas remplacé.
+pub(crate) fn translated<T>(
+    fetcher: &dyn Fetcher,
+    store: &Store,
+    url: &str,
+    read: impl Fn(&[u8]) -> Option<T>,
+) -> Option<T> {
+    let name = url.split("://").last().unwrap_or(url);
+    let fresh = fetch(fetcher, store, name, url).ok().and_then(|resource| {
+        let done = read(&resource.body)?;
+        resource.keep(store);
+        Some(done)
+    });
+    fresh.or_else(|| read(&store.read(name)?.body))
 }
 
 pub fn load(

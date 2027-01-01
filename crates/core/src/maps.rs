@@ -191,12 +191,15 @@ impl MapConfig {
         self.svg_path.is_none() && self.tile_path.is_none()
     }
 
-    /// Mention à afficher avec le fond. Le plan de secours ne vient pas du site.
+    /// Mention à afficher avec le fond.
     pub fn credit(&self) -> Option<String> {
-        let ours = self.svg_path.as_ref();
-        let ours = ours.is_some_and(|p| p.starts_with(crate::dataset::BUILTIN));
-        let site = if ours { "" } else { " / tarkov.dev" };
-        self.author.as_ref().map(|a| format!("© {a}{site}"))
+        let borrowed = self.svg_path.as_deref() == Some(crate::plan::URL);
+        let from = if borrowed {
+            ", CC BY-NC-SA"
+        } else {
+            " / tarkov.dev"
+        };
+        self.author.as_ref().map(|a| format!("© {a}{from}"))
     }
 
     /// Coordonnées de jeu → monde.
@@ -456,8 +459,13 @@ mod tests {
         let (whole, first) = (map.world_rect(), map.first_rect().unwrap());
         assert!(whole.contains(first.min) && whole.contains(first.max));
         // Le dessin embarqué se lit, étage compris.
-        let url = map.svg_path.as_deref().unwrap();
-        let svg = crate::dataset::builtin(url).unwrap();
+        assert_eq!(map.svg_path.as_deref(), Some(crate::plan::URL));
+        let groups = map.floors().into_iter().map(|floor| match floor {
+            None => map.svg_layer.as_deref().unwrap(),
+            Some(i) => map.layers[i].svg_layer.as_deref().unwrap(),
+        });
+        assert!(groups.eq(crate::plan::FLOORS));
+        let svg = crate::plan::BUILTIN;
         let group = map.layers[labs.unwrap()].svg_layer.as_deref();
         let plan = crate::SvgLayer::new(svg, group, map.svg_world_rect()).unwrap();
         // Hall : un sol. Au-dehors : rien.

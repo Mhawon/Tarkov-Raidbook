@@ -14,6 +14,7 @@
 Téléchargés à l'exécution, jamais inclus dans le `.exe` ni, hors captures ci-dessus, dans le dépôt :
 
 - **Cartes SVG** : [tarkov-dev-svg-maps](https://github.com/the-hideout/tarkov-dev-svg-maps) (Shebuka et contributeurs), CC BY-NC-SA 4.0. Usage non commercial, auteur crédité sur la carte. Leur licence interdit les logiciels de triche, dont les « radars en jeu » et les overlays ESP.
+- **Plan de End of the Line** : [Tarkov Map Pro](https://tarkovmappro.com/legal/disclaimer/), [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Usage non commercial, auteur crédité sur la carte. Modifié à l'affichage : tourné, recadré, recoloré, repères de quêtes masqués.
 - **Tuiles satellite, cartes et quêtes** : [tarkov.dev](https://tarkov.dev).
 - **Images des quêtes, des caches, des portes et des sorties, légendes, textes des fiches d'objets et conditions des sorties**, chargés à la demande : [wiki Escape from Tarkov](https://escapefromtarkov.fandom.com) (Fandom), CC BY-NC-SA.
 - **Progression** : [TarkovTracker](https://tarkovtracker.org), avec le token de l'utilisateur.
