@@ -17,7 +17,7 @@ use crate::overlay::wake;
 use crate::quest_card::{
     Card, GREY, focus_mark, paint_trader, quest_state, reason_text, search_field,
 };
-use crate::raid_sheet::photo_of;
+use crate::raid_sheet::{photo_of, photo_url};
 use crate::report;
 use crate::settings::Settings;
 use crate::state::{Page, Shared, TrackerStatus};
@@ -338,7 +338,9 @@ impl Dashboard {
         let shown = shown.or(self.selected.as_ref());
         let shown = data.game.quests.iter().find(|q| Some(&q.id) == shown);
         if !self.story || self.graph.is_some() {
-            self.scene(Page::Quests, shown.and_then(|q| q.image.as_ref()));
+            let photo = self.access_shown(&data).and_then(photo_url);
+            let image = shown.and_then(|q| q.image.as_ref());
+            self.scene(Page::Quests, image.or(photo.as_ref()));
         }
         if self.graph.is_some() {
             self.chain(ui, &view);
@@ -368,6 +370,8 @@ impl Dashboard {
             });
         if self.story {
             self.story_sheet(ui, &view);
+        } else if self.access_shown(&data).is_some() {
+            self.access(ui, &view);
         } else {
             self.dossier(ui, &view);
         }
@@ -389,6 +393,7 @@ impl Dashboard {
         };
         ui.label(theme::title(title, 22.0));
         ui.add_space(4.0);
+        self.access_row(ui, view);
         let kinds = [
             List::Taken,
             List::Available,
