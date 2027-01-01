@@ -37,7 +37,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
     let mut stable = 0;
     loop {
         std::thread::sleep(if reader.is_some() { PERIOD } else { IDLE });
-        let (data, map, list, clock) = {
+        let (data, map, list, clock, side) = {
             let mut state = shared.lock();
             let now = Instant::now();
             state.clock_scan.take_if(|end| now > *end);
@@ -70,7 +70,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             // Partie rejointe avant le lancement de l'outil : la carte affichée fait foi.
             let map = state.raid_map.clone();
             let map = map.unwrap_or_else(|| state.settings.map.clone());
-            (state.data.clone(), map, list, clock)
+            (state.data.clone(), map, list, clock, state.side())
         };
         let Some(data) = data else { continue };
         let Some(game) = data.game.maps.iter().find(|m| m.normalized_name == map) else {
@@ -106,7 +106,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         if !list {
             continue;
         }
-        let keys = listed_extracts(game, &lines);
+        let keys = listed_extracts(game, &lines, side);
         if keys.is_empty() {
             continue;
         }
@@ -115,21 +115,17 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             map,
             keys: Vec::new(),
         });
-        let before = exits.keys.len();
-        for key in keys {
-            if !exits.keys.contains(&key) {
-                exits.keys.push(key);
-            }
-        }
-        let same = exits.keys.len() == before;
+        let before = exits.keys.clone();
+        exits.add(keys, game);
+        let same = exits.keys == before;
         stable = if same { stable + 1 } else { 0 };
         let mut state = shared.lock();
         // La partie a pu finir pendant la lecture.
         if let ExitScan::Until(_) = state.exit_scan {
             state.exits = Some(exits.clone());
+            // Sans attendre la fin : la liste peut disparaître avant.
+            state.set_side(exits.side(game).map(|side| (Origin::Exits, side)));
             if stable >= STABLE {
-                let side = exits.side(game).map(|side| (Origin::Exits, side));
-                state.set_side(side);
                 state.exit_scan = ExitScan::Off;
                 let soon = Instant::now() + CLOCK;
                 state.clock_scan = state.clock_scan.map(|end| end.min(soon));
@@ -143,7 +139,60 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
 
 #[cfg(test)]
 mod tests {
+    use tmo_core::{GameMap, Kind, Marker, Pos, Side};
+
     use super::*;
+
+    #[test]
+    fn the_exits_tell_the_side() {
+        let marker = |kind, key: &str, name: &str| Marker {
+            kind,
+            key: key.to_owned(),
+            name: name.to_owned(),
+            names: vec![name.to_owned()],
+            pos: Pos::default(),
+            bottom: 0.0,
+            top: 0.0,
+            spawn: None,
+            outline: Vec::new(),
+        };
+        let (pmc, scav) = (Kind::ExtractPmc, Kind::ExtractScav);
+        let game = GameMap {
+            id: String::new(),
+            name: String::new(),
+            normalized_name: String::new(),
+            name_id: None,
+            scene_path: None,
+            bosses: Vec::new(),
+            containers: Vec::new(),
+            markers: vec![
+                marker(pmc, "gas", "Old Gas Station"),
+                marker(scav, "gas_s", "Old Gas Station"),
+                marker(pmc, "cross", "Crossroads"),
+                marker(scav, "port_s", "Railroad to Port"),
+                marker(Kind::ExtractShared, "boiler", "Boiler Room"),
+            ],
+        };
+        let key = |kind, key: &str| (kind, key.to_owned());
+        let mut exits = Exits {
+            map: String::new(),
+            keys: Vec::new(),
+        };
+        // Un nom des deux camps, une sortie commune : rien de sûr.
+        let shared = key(Kind::ExtractShared, "boiler");
+        exits.add(vec![key(pmc, "gas"), shared.clone()], &game);
+        assert_eq!(exits.side(&game), None);
+        // La suite de la liste tranche, et la sortie du PMC s'en va.
+        exits.add(vec![key(scav, "gas_s"), key(scav, "port_s")], &game);
+        assert_eq!(exits.side(&game), Some(Side::Scav));
+        assert_eq!(
+            exits.keys,
+            [shared, key(scav, "gas_s"), key(scav, "port_s")]
+        );
+        // Des sorties propres à chaque camp : lecture douteuse.
+        exits.add(vec![key(pmc, "cross")], &game);
+        assert_eq!(exits.side(&game), None);
+    }
 
     #[test]
     fn a_running_clock_is_read_twice() {

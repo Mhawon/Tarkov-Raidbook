@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use crate::game::{GameMap, Kind, Marker};
+use crate::raid::Side;
 
 /// « EXFIL01 » et le minuteur, à peu près : au-delà, la ligne parle d'autre chose.
 const MAX_AROUND: usize = 16;
@@ -87,8 +88,12 @@ fn best<'a>(
 }
 
 /// Clés des extractions citées par ces lignes. PMC ou Scav : l'équipe qui explique le mieux
-/// l'ensemble, car certains noms existent des deux côtés.
-pub fn listed_extracts(map: &GameMap, lines: &[String]) -> Vec<(Kind, String)> {
+/// l'ensemble, car certains noms existent des deux côtés ; à égalité, celle du camp déjà connu.
+pub fn listed_extracts(
+    map: &GameMap,
+    lines: &[String],
+    known: Option<Side>,
+) -> Vec<(Kind, String)> {
     let lines: Vec<_> = lines.iter().map(|line| simplify(line)).collect();
     // Un nom trop long peut passer à la ligne.
     let pairs = lines.windows(2).map(|pair| pair.concat());
@@ -111,7 +116,12 @@ pub fn listed_extracts(map: &GameMap, lines: &[String]) -> Vec<(Kind, String)> {
         (total, found)
     };
     let (pmc, scav) = (team(Kind::ExtractPmc), team(Kind::ExtractScav));
-    if scav.0 > pmc.0 { scav.1 } else { pmc.1 }
+    let even = scav.0 == pmc.0 && known == Some(Side::Scav);
+    if scav.0 > pmc.0 || even {
+        scav.1
+    } else {
+        pmc.1
+    }
 }
 
 /// Temps restant de la partie, écrit avec la liste. Une sortie peut avoir le sien, toujours plus
@@ -235,8 +245,21 @@ mod tests {
 
     fn keys(lines: &[&str]) -> Vec<String> {
         let lines: Vec<_> = lines.iter().map(|l| (*l).to_owned()).collect();
-        let found = listed_extracts(&map(), &lines);
+        let found = listed_extracts(&map(), &lines, None);
         found.into_iter().map(|(_, key)| key).collect()
+    }
+
+    #[test]
+    fn a_name_of_both_sides_follows_the_known_one() {
+        let read = |line: &str, known| {
+            let found = listed_extracts(&map(), &[line.to_owned()], known);
+            found.into_iter().map(|(_, key)| key).collect::<Vec<_>>()
+        };
+        assert_eq!(read("Barrage RUAF", None), ["ruaf"]);
+        assert_eq!(read("Barrage RUAF", Some(Side::Pmc)), ["ruaf"]);
+        assert_eq!(read("Barrage RUAF", Some(Side::Scav)), ["ruaf_s"]);
+        // Un nom propre à un camp l'emporte sur ce qui était supposé.
+        assert_eq!(read("Carrefour", Some(Side::Scav)), ["cross"]);
     }
 
     #[test]
