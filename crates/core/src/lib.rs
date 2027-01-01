@@ -22,6 +22,7 @@ mod market;
 mod matcher;
 mod notice;
 mod pace;
+mod plan;
 mod points;
 mod prices;
 mod profile;

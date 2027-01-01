@@ -17,7 +17,7 @@ The tool does not touch the game: no memory reading, no injection. It reads the 
 - **Extracts for this raid**: the list shown by the game is read from the screen, and only those stay on the map, along with the time left.
 - **Travel times**: hovering an exit or a quest spot shows the distance and the estimated time, walking and running, from the measured speed of the character.
 - **Raid summary**: PMC or Scav is detected, and the game's end screens are read: outcome, kills, experience, statistics. Every raid goes into a history with your survival rate.
-- **End of the Line**: the laboratory floor as a flat plan with doors and named rooms, plus every other level with exits, spawns and bosses.
+- **End of the Line**: all six levels as flat plans with walls, doors and stairs, named laboratory rooms, exits, spawns and bosses.
 - **Position**: press the game's own screenshot key to see where you are, which way you face and your trail.
 - **Right click**: on a quest, a map marker, an item or a raid, a menu holds the less common actions (show only one quest, hide it, its tree, its wiki page…).
 - **Encyclopedia**: items sorted by category, and one page per boss with health and armor for each body part, the best ammo to use, equipment and spawns. For a key, its door, what is behind it, where to find it, its price and related quests.
@@ -98,7 +98,7 @@ Runs the checks and tests, puts the Windows `.exe` in `dist/`, then cleans up (`
 
 ## Credits and licence
 
-Data and maps: [tarkov.dev](https://tarkov.dev) and Shebuka. Pictures and texts: [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com). Progress: [TarkovTracker](https://tarkovtracker.org).
+Data and maps: [tarkov.dev](https://tarkov.dev), Shebuka and [Tarkov Map Pro](https://tarkovmappro.com) (End of the Line). Pictures and texts: [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com). Progress: [TarkovTracker](https://tarkovtracker.org).
 
 Code under the [MIT licence](LICENSE). Maps and wiki pictures have their own non-commercial licence: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

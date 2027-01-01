@@ -5,9 +5,9 @@
    {
     "key": "end-of-the-line",
     "projection": "interactive",
-    "author": "Tarkov Raidbook, Battlestate Games",
-    "svgPath": "builtin:end_of_the_line.svg",
-    "svgLayer": "Depot",
+    "author": "Tarkov Map Pro",
+    "svgPath": "https://tarkovmappro.com/map-assets/end-of-the-line.svg",
+    "svgLayer": "ground",
     "tileSize": 256,
     "minZoom": 0,
     "maxZoom": 6,
@@ -19,8 +19,8 @@
     ],
     "coordinateRotation": 180,
     "bounds": [
-     [95, -105],
-     [-200, 235]
+     [122, -148],
+     [-200, 230]
     ],
     "heightRange": [-100, -18],
     "layerLabel": "Depot",
@@ -32,6 +32,7 @@
     "layers": [
      {
       "name": "Walkways",
+      "svgLayer": "depot-upper-level",
       "extents": [
        {
         "height": [-18, 0]
@@ -40,7 +41,7 @@
      },
      {
       "name": "Laboratories",
-      "svgLayer": "Laboratories",
+      "svgLayer": "terragroup-floor",
       "extents": [
        {
         "height": [0, 8]
@@ -49,6 +50,7 @@
      },
      {
       "name": "Level 03",
+      "svgLayer": "residential-floor",
       "extents": [
        {
         "height": [8, 14]
@@ -57,6 +59,7 @@
      },
      {
       "name": "Level 02",
+      "svgLayer": "medical-floor",
       "extents": [
        {
         "height": [14, 20]
@@ -65,6 +68,7 @@
      },
      {
       "name": "Level 01",
+      "svgLayer": "upper-floor",
       "extents": [
        {
         "height": [20, 100]
@@ -194,14 +198,6 @@
       "top": 6
      },
      {
-      "position": [12.6, 86.6],
-      "text": "WC",
-      "fr": "WC",
-      "size": 75,
-      "bottom": 4,
-      "top": 6
-     },
-     {
       "position": [5.2, 62.4],
       "text": "R3 Information",
       "fr": "R3 Accueil",
@@ -285,22 +281,6 @@
       "position": [-32.0, 58.0],
       "text": "NODE-3 server",
       "fr": "Serveur NODE-3",
-      "size": 75,
-      "bottom": 4,
-      "top": 6
-     },
-     {
-      "position": [-25.1, 43.8],
-      "text": "WC",
-      "fr": "WC",
-      "size": 75,
-      "bottom": 4,
-      "top": 6
-     },
-     {
-      "position": [-25.1, 47.9],
-      "text": "WC",
-      "fr": "WC",
       "size": 75,
       "bottom": 4,
       "top": 6

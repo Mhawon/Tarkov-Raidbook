@@ -220,9 +220,9 @@ Une capture prise dans la zone d'un lieu à visiter valide cet objectif, si la q
 
 ### End of the Line
 
-Tarkov.dev n'a pas encore de fond pour cette carte. En attendant, l'étage des laboratoires montre un plan à plat, tracé pour l'outil d'après celui du jeu et juste à un ou deux mètres près : pièces, couloirs, portes et escaliers, avec le nom des salles et celles où peut se trouver un serveur NODE-3. Les autres étages (dépôt ferroviaire, passerelles, niveaux 03, 02 et 01) ont un quadrillage de 10 m avec les sorties, les apparitions et les boss.
+Les six étages ont un plan à plat : dépôt ferroviaire, passerelles, laboratoires, niveaux 03, 02 et 01, avec murs, portes, escaliers (en jaune), wagons et véhicules. Il est dessiné par [Tarkov Map Pro](https://tarkovmappro.com/maps/end-of-the-line/) (CC BY-NC-SA 4.0), téléchargé à la première ouverture de la carte puis gardé, et recoloré par l'outil. Le nom des salles des laboratoires, et celles où peut se trouver un serveur NODE-3, sont ajoutés par l'outil, à un ou deux mètres près.
 
-Les caisses et portes à cadenas remplacent les conteneurs, pas encore publiés. Le fond et les conteneurs de tarkov.dev prendront la place tout seuls dès leur parution.
+Sans connexion à la première ouverture, un plan plus simple, des laboratoires seulement, le remplace. Les caisses et portes à cadenas tiennent lieu de conteneurs, pas encore publiés. Le fond et les conteneurs de tarkov.dev prendront la place tout seuls dès leur parution.
 
 La ligne de quêtes qui l'ouvre, « The Guiding Hand », est chez Jaeger dans la page « Quêtes », avec les cinq quêtes qui la suivent chez les autres marchands. « Débloquer cette carte », en tête de la liste de la carte, montre l'arbre à suivre. Tarkov.dev ne les publie pas encore : elles sont décrites d'après le wiki, avec des points approximatifs, et les journaux ne les suivent pas. Les marquer à la main, ou lancer une lecture du jeu. L'avancement passera aux vraies quêtes dès leur parution.
 
