@@ -482,6 +482,8 @@ mod tests {
         assert_eq!((alpha(-12.0, 32.0), alpha(60.0, 60.0)), (255, 0));
         for label in &map.labels {
             assert!(label.french.is_some());
+            // Chaque étage a son plan : plus d'étiquette pour dire le contraire.
+            assert!(!label.text.contains("No plan"), "{}", label.text);
             let at = map.project(label.x, label.z);
             assert!(whole.contains(at), "{}", label.text);
         }

@@ -364,46 +364,6 @@
       "size": 95,
       "bottom": -12,
       "top": -10
-     },
-     {
-      "position": [10, -65],
-      "text": "No plan for this level yet, 10 m grid",
-      "fr": "Pas encore de plan pour cet étage, carreaux de 10 m",
-      "size": 100,
-      "bottom": -60,
-      "top": -20
-     },
-     {
-      "position": [10, -45],
-      "text": "No plan for this level yet, 10 m grid",
-      "fr": "Pas encore de plan pour cet étage, carreaux de 10 m",
-      "size": 100,
-      "bottom": -15,
-      "top": -14
-     },
-     {
-      "position": [10, -45],
-      "text": "No plan for this level yet, 10 m grid",
-      "fr": "Pas encore de plan pour cet étage, carreaux de 10 m",
-      "size": 100,
-      "bottom": 9,
-      "top": 10
-     },
-     {
-      "position": [10, -45],
-      "text": "No plan for this level yet, 10 m grid",
-      "fr": "Pas encore de plan pour cet étage, carreaux de 10 m",
-      "size": 100,
-      "bottom": 15,
-      "top": 16
-     },
-     {
-      "position": [10, -45],
-      "text": "No plan for this level yet, 10 m grid",
-      "fr": "Pas encore de plan pour cet étage, carreaux de 10 m",
-      "size": 100,
-      "bottom": 25,
-      "top": 26
      }
     ]
    }
