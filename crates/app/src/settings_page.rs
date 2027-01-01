@@ -422,7 +422,7 @@ impl App {
     }
 
     /// Version de l'outil et mise à jour.
-    fn application(&self, ui: &mut egui::Ui, settings: &mut Settings) {
+    fn application(&mut self, ui: &mut egui::Ui, settings: &mut Settings) {
         let lang = settings.lang;
         let (update, raid) = {
             let state = self.shared.lock();
@@ -510,6 +510,18 @@ impl App {
                 "At startup, then every 6 hours. Nothing is installed without a click.",
             ),
         );
+        let title = tr(lang, "Nouveautés", "What's new");
+        let about = tr(
+            lang,
+            "Ce que les dernières versions ont changé.",
+            "What the latest versions changed.",
+        );
+        row(ui, title, about, MUTED, |ui| {
+            if ui.button(tr(lang, "Voir", "View")).clicked() {
+                self.patch_notes.open_all();
+                self.shared.lock().page = Page::Quests;
+            }
+        });
         self.report(ui, lang);
         if let Update::Available(release) | Update::Failed(_, Some(release)) = &update
             && !release.notes.is_empty()

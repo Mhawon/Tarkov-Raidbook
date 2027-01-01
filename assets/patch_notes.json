@@ -1,0 +1,93 @@
+[
+ {
+  "version": "0.71.0",
+  "fr": "Les nouveautés au lancement",
+  "en": "What's new at launch",
+  "points": [
+   {"kind": "new",
+    "fr": ["Écran des nouveautés", "Il s'affiche une fois après chaque mise à jour, avec toutes les versions sautées. À revoir dans les réglages, « Application »."],
+    "en": ["What's new screen", "It shows once after each update, with every version you skipped. See it again in the settings, \"Application\"."]}
+  ]
+ },
+ {
+  "version": "0.70.2",
+  "fr": "Plus solide quand quelque chose se passe mal",
+  "en": "Sturdier when something goes wrong",
+  "points": [
+   {"kind": "better",
+    "fr": ["Panne de tarkov.dev", "Les dernières bonnes données restent affichées si le site envoie un fichier abîmé ou vide."],
+    "en": ["tarkov.dev failures", "The last good data stays on screen if the site sends a damaged or empty file."]},
+   {"kind": "better",
+    "fr": ["Mise à jour ratée", "Si la nouvelle version ne démarre pas, l'ancienne est remise en place."],
+    "en": ["Failed update", "If the new version does not start, the old one is put back."]},
+   {"kind": "better",
+    "fr": ["Profil protégé", "Si son fichier manque, la dernière copie de secours est reprise."],
+    "en": ["Protected profile", "If its file is missing, the latest backup is used."]},
+   {"kind": "fixed",
+    "fr": ["Besoins comptés deux fois", "« Mauvaise habitude » demandait 30 objets au lieu de 15. Un objet à trouver sans le remettre n'est plus retiré des objets possédés."],
+    "en": ["Needs counted twice", "\"Bad Habit\" asked for 30 items instead of 15. An item to find but not hand over is no longer removed from the owned items."]},
+   {"kind": "fixed",
+    "fr": ["Quêtes oubliées", "Une quête prise ou rendue juste quand le jeu change de fichier journal est bien suivie."],
+    "en": ["Missed quests", "A quest taken or turned in just as the game switches log files is now followed."]}
+  ]
+ },
+ {
+  "version": "0.70.0",
+  "fr": "End of the Line, étage par étage",
+  "en": "End of the Line, floor by floor",
+  "points": [
+   {"kind": "new",
+    "fr": ["Plan des six étages", "Dépôt, passerelles, laboratoires et niveaux 03, 02 et 01, avec murs, portes et escaliers. Plan de Tarkov Map Pro."],
+    "en": ["Plan of the six floors", "Depot, walkways, laboratories and levels 03, 02 and 01, with walls, doors and stairs. Plan by Tarkov Map Pro."]}
+  ]
+ },
+ {
+  "version": "0.69.1",
+  "fr": "Prix et recherche",
+  "en": "Prices and search",
+  "points": [
+   {"kind": "better",
+    "fr": ["Prix peu sûrs", "Un prix tiré de moins de trois offres est grisé dans l'encyclopédie."],
+    "en": ["Doubtful prices", "A price based on fewer than three offers is greyed out in the encyclopedia."]},
+   {"kind": "better",
+    "fr": ["Recherche de quête", "Sans résultat, un bouton cherche dans toutes les quêtes."],
+    "en": ["Quest search", "With no result, a button searches every quest."]}
+  ]
+ },
+ {
+  "version": "0.69.0",
+  "fr": "Rapport et prix",
+  "en": "Report and prices",
+  "points": [
+   {"kind": "new",
+    "fr": ["Rapport de fonctionnement", "Réglages, « Application » : un .zip sur le Bureau pour signaler un problème. L'outil n'envoie rien."],
+    "en": ["Troubleshooting report", "Settings, \"Application\": a .zip on the Desktop to report a problem. The tool sends nothing."]},
+   {"kind": "better",
+    "fr": ["Prix de l'encyclopédie", "Ils sont sous le nom de l'objet, et dans la liste."],
+    "en": ["Encyclopedia prices", "They are under the item's name, and in the list."]}
+  ]
+ },
+ {
+  "version": "0.68.0",
+  "fr": "PMC ou Scav",
+  "en": "PMC or Scav",
+  "points": [
+   {"kind": "better",
+    "fr": ["Camp reconnu plus tôt", "La première extraction propre à un camp suffit."],
+    "en": ["Side recognised sooner", "The first extract that belongs to one side is enough."]},
+   {"kind": "better",
+    "fr": ["Sorties en Scav", "Les extractions Scav et communes s'affichent même si leur case est décochée."],
+    "en": ["Scav exits", "Scav and shared extracts show even if their box is unchecked."]}
+  ]
+ },
+ {
+  "version": "0.67.0",
+  "fr": "Quêtes de End of the Line",
+  "en": "End of the Line quests",
+  "points": [
+   {"kind": "new",
+    "fr": ["« The Guiding Hand » et ses suites", "Douze quêtes dans la liste, l'arbre et sur la carte. À marquer à la main tant que tarkov.dev ne les publie pas."],
+    "en": ["\"The Guiding Hand\" and what follows", "Twelve quests in the list, the tree and on the map. To be marked by hand until tarkov.dev publishes them."]}
+  ]
+ }
+]

@@ -10,6 +10,7 @@ use tmo_core::GameMode;
 use crate::dashboard::{Dashboard, TITLE};
 use crate::hotkey::{Action, Hotkeys};
 use crate::overlay::{self, Overlay, wake};
+use crate::patch_notes::PatchNotes;
 use crate::platform;
 use crate::price_window::PriceWindow;
 use crate::profile_panel;
@@ -66,6 +67,7 @@ pub struct App {
     /// Onglet ouvert dans les réglages.
     pub(crate) tab: Tab,
     setup: Setup,
+    pub(crate) patch_notes: PatchNotes,
     quest_hud: QuestHud,
     /// Fenêtre du résumé des quêtes, tant qu'il est à l'écran.
     news: Option<egui::ViewportBuilder>,
@@ -87,6 +89,7 @@ impl App {
             let state = shared.lock();
             (state.settings.clone(), state.profiles.clone())
         };
+        let patch_notes = PatchNotes::new(&shared);
         let results = [
             hotkeys.set(Action::Toggle, &settings.hotkey_toggle),
             hotkeys.set(Action::Lock, &settings.hotkey_lock),
@@ -116,6 +119,7 @@ impl App {
             saved_profiles,
             tab: Tab::default(),
             setup: Setup::default(),
+            patch_notes,
             quest_hud,
             news: None,
             network: std::env::current_exe().is_ok_and(|exe| platform::on_network(&exe)),
@@ -347,7 +351,9 @@ impl eframe::App for App {
         if !self.shared.lock().setting_up() {
             self.setup.close();
         }
-        if !setup {
+        // Les réglages restent accessibles, et le premier réglage de l'outil passe avant.
+        let notes = self.patch_notes.is_open() && !setup && page != Page::Settings;
+        if !setup && !notes {
             self.dashboard.navigation(ui);
         }
         self.dashboard.notices(ui);
@@ -355,6 +361,8 @@ impl eframe::App for App {
         self.dashboard.paint_scene(ui, page);
         if setup {
             self.setup.show(ui, &self.shared, &mut self.dashboard.tiles);
+        } else if notes {
+            self.patch_notes.show(ui, &self.shared);
         } else if page == Page::Quests {
             self.dashboard.quests(ui);
         } else if page == Page::Items {

@@ -22,6 +22,7 @@ mod market;
 mod needs;
 mod notices;
 mod overlay;
+mod patch_notes;
 mod platform;
 mod position;
 mod price_window;

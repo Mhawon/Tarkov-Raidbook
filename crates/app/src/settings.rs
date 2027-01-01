@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tmo_core::{Filter, GameMode, Kind, Lang, Loot, Pace};
 
+use crate::update::VERSION;
+
 pub const DEFAULT_POSITION: [f32; 2] = [60.0, 60.0];
 pub const DEFAULT_SIZE: [f32; 2] = [1000.0, 700.0];
 pub const DASHBOARD_SIZE: [f32; 2] = [1360.0, 860.0];
@@ -90,6 +92,8 @@ pub struct Settings {
     pub auto_quests: bool,
     /// Chercher au lancement une nouvelle version de l'outil.
     pub check_updates: bool,
+    /// Version dont les nouveautés ont été vues ; vide si l'outil date d'avant cet écran.
+    pub last_version: String,
     /// Dossier du jeu, si Windows ne le connaît pas.
     pub game_dir: String,
     pub hotkey_toggle: String,
@@ -171,6 +175,7 @@ impl Default for Settings {
             read_hideout: true,
             auto_quests: true,
             check_updates: true,
+            last_version: String::new(),
             game_dir: String::new(),
             pending_pvp: Pending::default(),
             pending_pve: Pending::default(),
@@ -314,10 +319,16 @@ impl Settings {
     }
 
     pub fn load(dir: &Path) -> Self {
-        let mut settings: Self = std::fs::read(dir.join("settings.json"))
+        let file = std::fs::read(dir.join("settings.json"));
+        let first = (file.as_ref()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let mut settings: Self = file
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        if first {
+            // Tout est nouveau : rien à annoncer.
+            VERSION.clone_into(&mut settings.last_version);
+        }
         settings.size = [settings.size[0].max(320.0), settings.size[1].max(240.0)];
         let [width, height] = settings.dashboard_size;
         settings.dashboard_size = [width.max(820.0), height.max(480.0)];
@@ -433,6 +444,7 @@ mod tests {
     #[test]
     fn round_trip_and_damaged_file() {
         let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Settings::load(dir.path()).last_version, VERSION);
         let settings = Settings {
             mode: GameMode::Pve,
             token_pve: " PVE_x ".into(),

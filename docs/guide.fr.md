@@ -260,6 +260,10 @@ Quand une quête est prise, rendue ou échouée, le jeu l'écrit dans ses journa
 
 La carte s'ouvre sur le bon lieu dès que le jeu commence à la charger. L'outil lit pour cela les journaux que le jeu écrit dans son dossier `Logs`. S'il ne trouve pas le dossier du jeu, l'indiquer dans la page « Réglages ».
 
+## Nouveautés
+
+Au premier lancement d'une nouvelle version, une page dit ce qui a changé : nouveau, amélioré ou corrigé, une phrase par point, avec toutes les versions sautées depuis la dernière vue. « Continuer » ou Échap la ferme. Elle se rouvre dans les réglages, « Application », « Nouveautés ».
+
 ## Rapport de fonctionnement
 
 « Réglages », « Application », « Créer le rapport » réunit dans un `.zip`, posé sur le Bureau, de quoi comprendre un problème sur un autre PC. L'outil ne l'envoie à personne.
