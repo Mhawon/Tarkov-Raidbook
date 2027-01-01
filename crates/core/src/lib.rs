@@ -88,6 +88,6 @@ pub use svg::{Raster, SvgLayer};
 pub use time::{date, log_time, now};
 pub use tracker::{ObjectiveState, Progress, TaskState, TokenInfo, Tracker, TrackerError};
 pub use tree::{Node, Tree};
-pub use update::{GITHUB, Release, Version, github_repo, latest_release};
+pub use update::{GITHUB, Release, Version, github_repo, latest_release, notes_since};
 pub use victims::{Gang, Rank, victim};
 pub use wiki::{WikiImage, cache_images, named_images, quest_images};

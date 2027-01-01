@@ -41,8 +41,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # checkout remplace un tag annoté par son commit : son message sert de nouveautés.
-          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
-          git for-each-ref "refs/tags/$TAG" --format='%(contents:subject)%0a%0a%(contents:body)' > notes.txt
+          # Les versions jamais publiées depuis la release précédente y ajoutent les leurs.
+          git fetch --quiet --force --depth=1 origin 'refs/tags/*:refs/tags/*'
+          published=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName --jq '.[].tagName')
+          before=$(printf '%s\n' "$published" "$TAG" | sort -Vu | grep -Fx -B1 -e "$TAG" | head -1)
+          for tag in $(git tag -l 'v*' | grep -v -e '-' | cat - <(echo "$TAG") | sort -Vru); do
+            [ "$tag" = "$before" ] && [ "$tag" != "$TAG" ] && break
+            [ "$(printf '%s\n' "$tag" "$TAG" | sort -V | tail -1)" = "$TAG" ] || continue
+            git for-each-ref "refs/tags/$tag" --format='%(contents:subject)%0a%0a%(contents:body)'
+          done > notes.txt
           case "$TAG" in *-*) pre=--prerelease ;; *) pre= ;; esac
           # Brouillon d'abord : la release n'est visible qu'avec son fichier.
           gh release create "$TAG" --draft $pre --title "$TAG" --notes-file notes.txt \

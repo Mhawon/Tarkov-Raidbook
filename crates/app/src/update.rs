@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tmo_core::{Client, GITHUB, Lang, Release, Version, github_repo, latest_release};
+use tmo_core::{Client, GITHUB, Lang, Release, Version, github_repo, latest_release, notes_since};
 
 use crate::state::Shared;
 use crate::text::tr;
@@ -95,8 +95,16 @@ fn check(shared: &Shared, repo: &str, found: Option<Arc<Release>>, repaint: &imp
         shared.lock().update = Update::Checking;
         repaint();
     }
-    let result = latest_release(&Client::default(), &api(), repo);
-    let newer = |r: &Release| Version::parse(VERSION).is_some_and(|own| r.version > own);
+    let own = Version::parse(VERSION);
+    let client = Client::default();
+    let mut result = latest_release(&client, &api(), repo);
+    let newer = |r: &Release| own.is_some_and(|own| r.version > own);
+    if let (Some(own), Ok(Some(release))) = (own, &mut result)
+        && release.version > own
+        && let Some(notes) = notes_since(&client, &api(), repo, own, release.version)
+    {
+        release.notes = notes;
+    }
     shared.lock().update = match result {
         Ok(Some(release)) if newer(&release) => Update::Available(Arc::new(release)),
         Ok(_) => Update::Current,
@@ -142,13 +150,20 @@ fn install(shared: &Shared, release: Arc<Release>, repaint: &impl Fn()) {
             replace(&exe, &new).map_err(|e| failure(shared.lock().settings.lang, &e))?;
             restart(&exe).map_err(|e| {
                 let lang = shared.lock().settings.lang;
-                let text = tr(
-                    lang,
-                    "La nouvelle version est en place, mais n'a pas démarré. Quitter l'outil, puis \
-                     l'ouvrir à la main.",
-                    "The new version is in place but did not start. Quit the tool, then open it by \
-                     hand.",
-                );
+                let text = match restore(&exe) {
+                    Ok(()) => tr(
+                        lang,
+                        "La nouvelle version n'a pas démarré : l'ancienne a été remise en place.",
+                        "The new version did not start: the old one has been put back.",
+                    ),
+                    Err(_) => tr(
+                        lang,
+                        "La nouvelle version est en place, mais n'a pas démarré. Quitter l'outil, \
+                         puis l'ouvrir à la main.",
+                        "The new version is in place but did not start. Quit the tool, then open \
+                         it by hand.",
+                    ),
+                };
                 format!("{text} ({e})")
             })
         });
@@ -214,6 +229,23 @@ fn replace(exe: &Path, new: &Path) -> io::Result<()> {
     moved
 }
 
+/// Remet l'ancienne version, encore lancée sous son nom en `.old`.
+fn restore(exe: &Path) -> io::Result<()> {
+    let (old, bad) = (beside(exe, "old"), beside(exe, "new"));
+    if !old.exists() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    // Un antivirus a pu retirer la nouvelle.
+    if exe.exists() {
+        std::fs::rename(exe, &bad)?;
+    }
+    std::fs::rename(&old, exe).inspect_err(|_| {
+        let _ = std::fs::rename(&bad, exe);
+    })?;
+    let _ = std::fs::remove_file(bad);
+    Ok(())
+}
+
 /// Retire l'ancienne version, une fois qu'elle a fini de se fermer.
 pub fn clean() {
     let Ok(exe) = std::env::current_exe() else {
@@ -246,6 +278,26 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(beside(&exe, "old")).unwrap(), b"old");
         assert!(!new.exists());
+    }
+
+    #[test]
+    fn the_old_version_comes_back_if_the_new_one_does_not_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("outil.exe");
+        let new = beside(&exe, "new");
+        for removed in [false, true] {
+            std::fs::write(&exe, "old").unwrap();
+            std::fs::write(&new, "new").unwrap();
+            replace(&exe, &new).unwrap();
+            if removed {
+                std::fs::remove_file(&exe).unwrap();
+            }
+            restore(&exe).unwrap();
+            assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+            assert!(!new.exists() && !beside(&exe, "old").exists());
+        }
+        // Sans l'ancienne, la nouvelle reste.
+        assert!(restore(&exe).is_err() && exe.exists());
     }
 
     #[cfg(unix)]

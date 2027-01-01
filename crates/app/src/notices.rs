@@ -24,6 +24,9 @@ const ICONS: [f32; 2] = [50.0, 95.0];
 const LIT: f32 = 40.0;
 /// Lectures sans une notification avant de la croire partie.
 const GONE: u32 = 3;
+/// Jeu quitté des yeux plus longtemps : ses notifications d'avant ont disparu. Plus tôt, l'une d'elles
+/// pourrait encore être là, et serait comptée deux fois.
+const AWAY: Duration = Duration::from_secs(15);
 /// Une lecture plus longue pourrait se sentir en jeu.
 pub const SLOW: Duration = Duration::from_millis(250);
 
@@ -32,6 +35,13 @@ pub const SLOW: Duration = Duration::from_millis(250);
 struct Watcher(BTreeMap<String, (usize, u32)>);
 
 impl Watcher {
+    /// Jeu hors de vue depuis ce temps.
+    fn away(&mut self, time: Duration) {
+        if time >= AWAY {
+            self.0.clear();
+        }
+    }
+
     /// Celles qui viennent d'arriver, d'après les quêtes lues à l'instant.
     fn see(&mut self, quests: &[String]) -> Vec<String> {
         let mut new = Vec::new();
@@ -88,6 +98,7 @@ fn trial() -> Option<Duration> {
 pub fn run(shared: &Shared, repaint: impl Fn()) {
     let mut reader = None;
     let mut watcher = Watcher::default();
+    let mut left: Option<Instant> = None;
     loop {
         std::thread::sleep(PERIOD);
         if shared.lock().trial == Trial::Running {
@@ -105,15 +116,17 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             continue;
         };
         if !platform::game_in_front() {
+            watcher.away(left.get_or_insert_with(Instant::now).elapsed());
             continue;
         }
-        let Some([left, top, width, height]) = platform::front_area() else {
+        left = None;
+        let Some([x0, top, width, height]) = platform::front_area() else {
             continue;
         };
         let frame = Frame::new(width as usize, height as usize);
         let [x, y, w, h] = frame.place(PLACE);
         let y = y + height - frame.place([0.0, 0.0, 0.0, 1440.0])[3];
-        let Some(image) = platform::capture([left + x, top + y, w, h]) else {
+        let Some(image) = platform::capture([x0 + x, top + y, w, h]) else {
             continue;
         };
         // L'utilisateur a pu changer de fenêtre juste avant la capture.
@@ -170,6 +183,18 @@ mod tests {
         assert_eq!([see(&["a", "a"]), see(&["a", "a", "b"])], [1, 1]);
         // Partie, puis une vraie nouvelle.
         assert_eq!([see(&[]), see(&[]), see(&[]), see(&["a"])], [0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn a_notice_seen_before_leaving_the_game_is_forgotten() {
+        let mut watcher = Watcher::default();
+        let notice = ["a".to_owned()];
+        assert_eq!(watcher.see(&notice).len(), 1);
+        // Coup d'œil ailleurs : c'est encore la même.
+        watcher.away(Duration::from_secs(3));
+        assert_eq!(watcher.see(&notice).len(), 0);
+        watcher.away(AWAY);
+        assert_eq!(watcher.see(&notice).len(), 1);
     }
 
     /// Sur une vraie capture, absente du dépôt :

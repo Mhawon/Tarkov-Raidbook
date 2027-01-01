@@ -1,7 +1,8 @@
 //! Chargement des données : réseau avec ETag, repli sur le cache, puis décodage.
 
-use crate::api::{Error, Fetched, Fetcher, GameMode, Lang};
+use crate::api::{self, Error, Fetched, Fetcher, GameMode, Lang};
 use crate::cache::Store;
+use crate::extra::EXTRA;
 use crate::game::{GameData, Kind, Texts, Trader};
 use crate::hideout::Station;
 use crate::maps::{self, MapConfig, Point};
@@ -73,15 +74,47 @@ impl Resource {
     }
 }
 
-/// Une ressource seule (un SVG, par exemple), mise en cache aussitôt.
+/// Une page d'erreur ou un fichier coupé ne doit pas remplacer un bon fichier.
+fn sound(url: &str, body: &[u8]) -> bool {
+    if !url.ends_with(".svg") {
+        return !body.is_empty() && !body.trim_ascii_start().starts_with(b"<");
+    }
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    std::str::from_utf8(body).is_ok_and(|text| {
+        roxmltree::Document::parse_with_options(text, options)
+            .is_ok_and(|d| d.root_element().tag_name().name() == "svg")
+    })
+}
+
+/// Une ressource seule (un SVG, par exemple), mise en cache si elle est lisible ; sinon celle du
+/// cache sert encore.
 pub fn load_resource(fetcher: &dyn Fetcher, store: &Store, url: &str) -> Result<Vec<u8>, Error> {
     if url == plan::URL {
         return Ok(plan::load(fetcher, store));
     }
     let name = url.split("://").last().unwrap_or(url);
     let resource = fetch(fetcher, store, name, url)?;
-    resource.keep(store);
-    Ok(resource.body)
+    if sound(url, &resource.body) {
+        resource.keep(store);
+        return Ok(resource.body);
+    }
+    let bad = || Error::Unusable(url.to_owned());
+    api::tell(&bad().to_string());
+    if resource.fresh.is_some() {
+        let old = store.read(name).filter(|old| sound(url, &old.body));
+        return old.map(|old| old.body).ok_or_else(bad);
+    }
+    // C'est le cache qui est abîmé : sans l'effacer, le site répondrait toujours « inchangé ».
+    match fetcher.fetch(url, None)? {
+        Fetched::Body { bytes, etag } if sound(url, &bytes) => {
+            let _ = store.write(name, &bytes, etag.as_deref());
+            Ok(bytes)
+        }
+        _ => Err(bad()),
+    }
 }
 
 /// Fichier traduit par `read` ; s'il n'est pas reconnu, celui du cache sert et n'est pas remplacé.
@@ -100,7 +133,37 @@ pub(crate) fn translated<T>(
     fresh.or_else(|| read(&store.read(name)?.body))
 }
 
+/// Sans réseau : chaque ressource vient du cache.
+struct Offline;
+
+impl Fetcher for Offline {
+    fn fetch(&self, url: &str, _: Option<&str>) -> Result<Fetched, Error> {
+        Err(Error::Network {
+            url: url.to_owned(),
+            message: "cache seul".to_owned(),
+        })
+    }
+}
+
+/// Des données reçues mais inutilisables ne remplacent pas celles du cache, qui servent encore.
 pub fn load(
+    fetcher: &dyn Fetcher,
+    store: &Store,
+    mode: GameMode,
+    lang: Lang,
+) -> Result<Dataset, Error> {
+    let error = match assemble(fetcher, store, mode, lang) {
+        Err(error @ (Error::Parse { .. } | Error::NoMaps | Error::NoQuests)) => error,
+        result => return result,
+    };
+    let Ok(old) = assemble(&Offline, store, mode, lang) else {
+        return Err(error);
+    };
+    api::tell(&format!("{error} : données du cache reprises"));
+    Ok(old)
+}
+
+fn assemble(
     fetcher: &dyn Fetcher,
     store: &Store,
     mode: GameMode,
@@ -174,6 +237,10 @@ pub fn load(
         })?;
     if game.maps.is_empty() {
         return Err(Error::NoMaps);
+    }
+    // Celles de l'outil (`extra.rs`) y sont toujours : elles ne prouvent rien.
+    if game.quests.iter().all(|q| q.id.starts_with(EXTRA)) {
+        return Err(Error::NoQuests);
     }
 
     // Facultatif : sans les paliers, les niveaux des marchands se règlent à la main.
@@ -384,5 +451,101 @@ mod tests {
         // Le fond du site, dès qu'il existe, a la priorité.
         add_blank_maps(&game, &mut configs);
         assert_eq!(configs.len(), before + 1);
+    }
+
+    /// Répond par le premier texte dont la clé termine l'adresse ; sinon, « pas de réseau ».
+    struct Site(Vec<(&'static str, String)>);
+
+    impl Fetcher for Site {
+        fn fetch(&self, url: &str, _: Option<&str>) -> Result<Fetched, Error> {
+            match self.0.iter().find(|(end, _)| url.ends_with(end)) {
+                Some((_, body)) => Ok(Fetched::Body {
+                    bytes: body.clone().into_bytes(),
+                    etag: Some("x".into()),
+                }),
+                None => Offline.fetch(url, None),
+            }
+        }
+    }
+
+    #[test]
+    fn unusable_answers_leave_the_cache_alone() {
+        let good = || {
+            let maps =
+                r#"{"data":{"maps":{"g":{"id":"g","name":"g","normalizedName":"customs"}}}}"#;
+            let quest =
+                r#"{"data":{"tasks":{"q":{"id":"q","name":"q","trader":"t","objectives":[]}}}}"#;
+            let mut all = vec![
+                ("pve/maps", maps.to_owned()),
+                ("pve/tasks", quest.to_owned()),
+            ];
+            for name in ["pve/maps_en", "pve/tasks_en", "pve/items_en"] {
+                all.push((name, r#"{"data":{}}"#.to_owned()));
+            }
+            all
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let read = |site: &Site| load(site, &store, GameMode::Pve, Lang::En);
+        let count = |data: &Dataset| data.game.quests.iter().filter(|q| q.id == "q").count();
+        // Rien à reprendre : l'erreur est dite.
+        let mut site = Site(good());
+        site.0[1].1 = "{}".into();
+        assert!(matches!(read(&site), Err(Error::NoQuests)));
+        let data = read(&Site(good())).unwrap();
+        assert_eq!((count(&data), data.stale), (1, false));
+        for (place, body) in [
+            (0, "<html>"),
+            (0, "{}"),
+            (1, "<html>"),
+            (1, "{}"),
+            (1, r#"{"data":{"tasks":{}}}"#),
+            (3, "oops"),
+        ] {
+            let mut site = Site(good());
+            site.0[place].1 = body.into();
+            let data = read(&site).unwrap();
+            assert_eq!((count(&data), data.stale), (1, true), "{place} {body}");
+        }
+        // Le cache est resté bon.
+        assert_eq!(count(&read(&Site(Vec::new())).unwrap()), 1);
+    }
+
+    #[test]
+    fn a_broken_drawing_does_not_replace_a_good_one() {
+        const URL: &str = "https://example.org/a.svg";
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let site = |body: &str| Site(vec![("a.svg", body.to_owned())]);
+        let read = |site: &Site| load_resource(site, &store, URL);
+        assert!(read(&site("<html></html>")).is_err());
+        let good = r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
+        assert_eq!(read(&site(good)).unwrap(), good.as_bytes());
+        for bad in ["", "<svg", "<html></html>"] {
+            assert_eq!(read(&site(bad)).unwrap(), good.as_bytes());
+        }
+        assert_eq!(read(&Site(Vec::new())).unwrap(), good.as_bytes());
+
+        // Abîmé par une ancienne version, et le site répond « inchangé ».
+        struct Same(&'static str);
+        impl Fetcher for Same {
+            fn fetch(&self, _: &str, etag: Option<&str>) -> Result<Fetched, Error> {
+                Ok(match etag {
+                    Some(_) => Fetched::NotModified,
+                    None => Fetched::Body {
+                        bytes: self.0.into(),
+                        etag: None,
+                    },
+                })
+            }
+        }
+        store
+            .write("example.org/a.svg", b"<svg", Some("x"))
+            .unwrap();
+        assert_eq!(
+            load_resource(&Same(good), &store, URL).unwrap(),
+            good.as_bytes()
+        );
+        assert!(sound("https://example.org/a.webp", b"RIFF") && !sound("a.webp", b" <html>"));
     }
 }

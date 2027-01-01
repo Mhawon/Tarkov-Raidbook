@@ -106,7 +106,7 @@ Au premier lancement, le setup tient en trois étapes :
 - Le niveau d'un marchand se calcule d'après sa réputation et le niveau du joueur. La réputation augmente avec chaque quête rendue et reste « estimée » tant qu'elle n'est pas corrigée avec la valeur du jeu. Le gain des dernières 24 heures est affiché.
 - « Voir sur la carte » ouvre la carte sur la quête. « Ne montrer qu'elle », au clic droit, n'y laisse qu'elle.
 - Dans une quête : « Marquer comme prise » (ses prérequis aussi), « C'est fait », « Rouvrir », et ce qui manque pour la prendre. Le menu « … » contient le reste : arbre, page du wiki, masquer de la carte, échouée, retirer des quêtes prises.
-- Un profil par mode de jeu, dans `%LOCALAPPDATA%\TarkovRaidbook\profiles`, avec 14 copies de secours journalières et une avant chaque import.
+- Un profil par mode de jeu, dans `%LOCALAPPDATA%\TarkovRaidbook\profiles`, avec 14 copies de secours journalières et une avant chaque import. Si le profil manque ou est illisible, la dernière copie lisible le remplace, et un message le dit.
 
 ## Lire les quêtes dans le jeu
 

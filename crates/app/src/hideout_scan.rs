@@ -98,6 +98,14 @@ fn is_title(line: &str) -> bool {
         .any(|name| same_name(line, name))
 }
 
+/// Deux chiffres, toujours : « 03 ». Le zéro peut être lu « O », jamais comme un autre chiffre.
+fn level_of(text: &str, highest: u32) -> Option<u32> {
+    let mut signs = text.trim().chars();
+    let (zero, digit) = (signs.next()?, signs.next()?.to_digit(10)?);
+    let whole = signs.next().is_none() && matches!(zero.to_digit(10), None | Some(0));
+    (whole && (1..=highest).contains(&digit)).then_some(digit)
+}
+
 /// Niveaux visibles. Une pastille allumée sans niveau lisible ne compte que si la construction n'en
 /// a qu'un.
 fn read(reader: &Reader, image: &Image, frame: Frame, known: &Known) -> HashMap<String, u32> {
@@ -113,9 +121,7 @@ fn read(reader: &Reader, image: &Image, frame: Frame, known: &Known) -> HashMap<
             let [x, y, w, h] = LEVEL.map(size);
             let number = image.part(badge.x + x, badge.y + y, w, h);
             let text = reader.read_line(&number).unwrap_or_default();
-            let digit = text.trim().chars().last().and_then(|c| c.to_digit(10));
-            // Deux chiffres, toujours : « 03 ».
-            digit.filter(|d| text.trim().chars().count() == 2 && (1..=*highest).contains(d))
+            level_of(&text, *highest)
         };
         if let Some(level) = level {
             found.insert(id.clone(), level);
@@ -201,6 +207,15 @@ pub fn run(shared: &Shared, cache: PathBuf, repaint: impl Fn()) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn levels_have_a_leading_zero() {
+        let read = ["03", " 02 ", "O1", "13", "04", "00", "3", "003", ""];
+        let levels = read.map(|text| level_of(text, 3));
+        let none = [None; 6];
+        assert_eq!(levels[..3], [Some(3), Some(2), Some(1)]);
+        assert_eq!(levels[3..], none);
+    }
 
     /// Sur de vraies captures, absentes du dépôt, et le cache de l'outil :
     /// `TMO_HIDEOUT="<cache> <image>…" cargo test --release -p tmo-app stations_of -- --ignored --nocapture`

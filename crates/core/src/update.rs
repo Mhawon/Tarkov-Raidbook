@@ -119,6 +119,40 @@ pub fn latest_release(
     }))
 }
 
+/// Nouveautés de toutes les versions après `own`, la plus récente d'abord : une mise à jour peut en
+/// sauter plusieurs. `None` si la liste ne peut pas être lue.
+pub fn notes_since(
+    fetcher: &dyn Fetcher,
+    api: &str,
+    repo: &str,
+    own: Version,
+    latest: Version,
+) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Note {
+        tag_name: String,
+        #[serde(default)]
+        body: Option<String>,
+    }
+    let url = format!("{api}/repos/{repo}/releases?per_page=100");
+    let Ok(Fetched::Body { bytes, .. }) = fetcher.fetch(&url, None) else {
+        return None;
+    };
+    let all: Vec<Note> = serde_json::from_slice(&bytes).ok()?;
+    let mut notes: Vec<_> = (all.into_iter())
+        .filter_map(|note| {
+            Some((
+                Version::parse(&note.tag_name)?,
+                note.body?.trim().to_owned(),
+            ))
+        })
+        .filter(|(version, text)| *version > own && *version <= latest && !text.is_empty())
+        .collect();
+    notes.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
+    let texts: Vec<_> = notes.into_iter().map(|(_, text)| text).collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
+}
+
 impl Release {
     /// Télécharge dans `path`, et n'y laisse le fichier que s'il est exactement celui publié.
     pub fn download(&self, path: &Path, progress: impl FnMut(f32)) -> Result<(), Error> {
@@ -244,6 +278,31 @@ mod tests {
         // Pas encore de release.
         assert_eq!(latest(Err(404)).unwrap(), None);
         assert!(latest(Err(500)).is_err());
+    }
+
+    #[test]
+    fn notes_of_every_version_in_between() {
+        struct List(&'static str);
+        impl Fetcher for List {
+            fn fetch(&self, url: &str, _: Option<&str>) -> Result<Fetched, Error> {
+                assert!(url.ends_with("/repos/me/map/releases?per_page=100"));
+                Ok(Fetched::Body {
+                    bytes: self.0.into(),
+                    etag: None,
+                })
+            }
+        }
+        let version = |text| Version::parse(text).unwrap();
+        let notes = |list| {
+            let (own, latest) = (version("0.9.0"), version("0.11.0"));
+            notes_since(&List(list), GITHUB, "me/map", own, latest)
+        };
+        let list = r#"[{"tag_name":"v0.10.0","body":"dix"},{"tag_name":"v0.11.0","body":" onze\n"},
+            {"tag_name":"v0.12.0","body":"douze"},{"tag_name":"v0.11.0-beta","body":"essai"},
+            {"tag_name":"v0.9.1","body":null},{"tag_name":"v0.9.0","body":"neuf"}]"#;
+        assert_eq!(notes(list).as_deref(), Some("onze\n\ndix"));
+        assert_eq!(notes("[]"), None);
+        assert_eq!(notes("oops"), None);
     }
 
     #[test]

@@ -21,6 +21,16 @@ fn read(path: &Path) -> io::Result<Profile> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
+/// Écrit à côté puis remplace : une coupure ne laisse jamais un fichier à moitié écrit.
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temp = path.with_extension("json.tmp");
+    let mut file = File::create(&temp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temp, path)
+}
+
 /// Copies d'un mode, de la plus ancienne à la plus récente.
 fn copies(dir: &Path, mode: GameMode) -> Vec<PathBuf> {
     let prefix = format!("{}-", mode.as_str());
@@ -37,13 +47,14 @@ fn copies(dir: &Path, mode: GameMode) -> Vec<PathBuf> {
     all
 }
 
-/// Un profil abîmé est mis de côté, jamais effacé, et la dernière copie lisible le remplace.
+/// Un profil abîmé est mis de côté, jamais effacé, et la dernière copie lisible le remplace. De même
+/// s'il a disparu.
 /// Le message dit alors ce qui s'est passé.
 pub fn load(dir: &Path, mode: GameMode) -> (Profile, Option<String>) {
     let path = file(dir, mode);
     let error = match read(&path) {
         Ok(profile) => return (profile, None),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == io::ErrorKind::NotFound && copies(dir, mode).is_empty() => {
             return (Profile::default(), None);
         }
         Err(error) => error,
@@ -70,7 +81,6 @@ pub fn load(dir: &Path, mode: GameMode) -> (Profile, Option<String>) {
     }
 }
 
-/// Écrit à côté puis remplace : une coupure laisse l'ancien fichier entier.
 pub fn save(dir: &Path, mode: GameMode, profile: &Profile) -> io::Result<()> {
     let path = file(dir, mode);
     let (year, month, day) = date(now());
@@ -79,7 +89,7 @@ pub fn save(dir: &Path, mode: GameMode, profile: &Profile) -> io::Result<()> {
     fs::create_dir_all(backups(dir))?;
     // État du profil avant le premier changement de la journée.
     if path.exists() && !copy.exists() {
-        fs::copy(&path, &copy)?;
+        write(&copy, &fs::read(&path)?)?;
         let daily: Vec<_> = copies(dir, mode)
             .into_iter()
             .filter(|p| !p.to_string_lossy().contains("import"))
@@ -88,12 +98,7 @@ pub fn save(dir: &Path, mode: GameMode, profile: &Profile) -> io::Result<()> {
             let _ = fs::remove_file(old);
         }
     }
-    let temp = path.with_extension("json.tmp");
-    let mut file = File::create(&temp)?;
-    file.write_all(&serde_json::to_vec_pretty(profile)?)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temp, path)
+    write(&path, &serde_json::to_vec_pretty(profile)?)
 }
 
 /// Copie à part avant un import, qui change beaucoup de choses d'un coup.
@@ -105,7 +110,10 @@ pub fn keep_before_import(dir: &Path, mode: GameMode, profile: &Profile) -> io::
         mode.as_str(),
         now()
     );
-    fs::write(backups(dir).join(name), serde_json::to_vec_pretty(profile)?)
+    write(
+        &backups(dir).join(name),
+        &serde_json::to_vec_pretty(profile)?,
+    )
 }
 
 #[cfg(test)]
@@ -137,6 +145,11 @@ mod tests {
         assert!(found == first && notice.is_some());
         let mut names = fs::read_dir(dir.join("profiles")).unwrap().flatten();
         assert!(names.any(|e| e.file_name().to_string_lossy().ends_with(".damaged")));
+        // Disparu : la copie aussi le remplace.
+        fs::remove_file(dir.join("profiles/pve.json")).unwrap();
+        let (found, notice) = load(dir, MODE);
+        assert!(found == first && notice.is_some());
+        assert!(load(dir, MODE) == (first, None));
         // L'autre mode n'est pas concerné.
         assert!(load(dir, GameMode::Regular) == (Profile::default(), None));
     }

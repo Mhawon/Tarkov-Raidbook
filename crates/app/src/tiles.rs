@@ -3,9 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Color32, ColorImage, TextureFilter, TextureHandle, TextureOptions};
 use tmo_core::{Client, Error, Fetched, Fetcher, MapConfig, Point, Rect, Store, SvgLayer};
@@ -498,6 +498,7 @@ impl Worker {
     fn remote(&self, url: &str) -> Outcome {
         let path = self.tiles.join(file_name(url));
         if let Some(image) = std::fs::read(&path).ok().and_then(|b| decode(&b)) {
+            still_used(&path);
             return Outcome::Image(image);
         }
         match self.client.fetch(url, None) {
@@ -589,6 +590,49 @@ fn tile_url(template: &str, key: Key) -> String {
 }
 
 /// Nom de fichier sûr : ni séparateur, ni remontée de dossier.
+/// Place des images sur le disque : au-delà, celles qui n'ont pas servi depuis longtemps s'en vont.
+const MAX_DISK: u64 = 1024 * 1024 * 1024;
+
+/// Date de dernier usage, à une semaine près : Windows ne la tient pas toujours à jour.
+fn still_used(path: &Path) {
+    const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
+    let date = std::fs::metadata(path).and_then(|m| m.modified());
+    if date.is_ok_and(|date| date.elapsed().is_ok_and(|age| age > WEEK)) {
+        let file = std::fs::File::options().append(true).open(path);
+        let _ = file.and_then(|file| file.set_modified(SystemTime::now()));
+    }
+}
+
+/// Allège le cache des images au lancement, sans retenir l'interface.
+pub fn clean(cache: &Path) {
+    let tiles = cache.join("tiles");
+    std::thread::spawn(move || trim(&tiles, MAX_DISK));
+}
+
+/// Ramène le dossier aux quatre cinquièmes de `most` s'il le dépasse.
+fn trim(dir: &Path, most: u64) {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut files: Vec<_> = entries
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok().filter(|m| m.is_file())?;
+            Some((meta.modified().ok()?, meta.len(), entry.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+    if total <= most {
+        return;
+    }
+    files.sort();
+    for (_, size, path) in files {
+        if total <= most / 5 * 4 {
+            break;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total -= size;
+        }
+    }
+}
+
 fn file_name(url: &str) -> String {
     let path = url.split("://").last().unwrap_or(url);
     path.chars()
@@ -602,6 +646,25 @@ fn file_name(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_oldest_images_leave_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let day = |n: u64| SystemTime::now() - Duration::from_secs(n * 24 * 3600);
+        let path = |name: &str| dir.path().join(name);
+        for (name, age) in [("a", 30), ("b", 20), ("c", 10), ("d", 1)] {
+            std::fs::write(path(name), [0; 100]).unwrap();
+            let file = std::fs::File::options().append(true).open(path(name));
+            file.unwrap().set_modified(day(age)).unwrap();
+        }
+        trim(dir.path(), 400);
+        assert!(path("a").exists());
+        // Affichée de nouveau : elle compte comme récente.
+        still_used(&path("a"));
+        trim(dir.path(), 399);
+        let left = ["a", "b", "c", "d"].map(|name| path(name).exists());
+        assert_eq!(left, [true, false, true, true]);
+    }
 
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Rect {
         Rect::from_corners(Point { x: x0, y: y0 }, Point { x: x1, y: y1 })

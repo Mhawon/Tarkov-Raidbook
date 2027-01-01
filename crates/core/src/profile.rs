@@ -315,7 +315,11 @@ impl Profile {
         let whole = QuestView {
             quest,
             status: Status::Taken,
-            objectives: quest.objectives.iter().map(|o| (o, false)).collect(),
+            // Un objet à trouver seulement reste au joueur.
+            objectives: (quest.objectives.iter())
+                .filter(|o| o.kind != "findItem")
+                .map(|o| (o, false))
+                .collect(),
             elsewhere: Vec::new(),
         };
         for wanted in gather(&[whole], &Self::default()) {

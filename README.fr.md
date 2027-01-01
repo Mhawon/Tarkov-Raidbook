@@ -73,7 +73,7 @@ Tout le reste est dans le **[guide complet](docs/guide.fr.md)**.
 
 ## Mises à jour
 
-L'outil cherche une nouvelle version dans les releases du dépôt GitHub public, au lancement puis toutes les 6 heures, et propose de l'installer. Rien n'est installé sans un clic ni pendant une partie. Le fichier est vérifié, et les profils et réglages sont gardés. La recherche se désactive dans les réglages, « Application ».
+L'outil cherche une nouvelle version dans les releases du dépôt GitHub public, au lancement puis toutes les 6 heures, et propose de l'installer, avec les nouveautés de toutes les versions sautées. Rien n'est installé sans un clic ni pendant une partie. Le fichier est vérifié, et les profils et réglages sont gardés ; si la nouvelle version ne démarre pas, l'ancienne est remise en place. La recherche se désactive dans les réglages, « Application ».
 
 ## Sécurité et limites
 

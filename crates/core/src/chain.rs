@@ -260,9 +260,11 @@ mod tests {
                 ("findItem", need(NeedKind::Find, "gaz", 3)),
                 ("giveItem", need(NeedKind::Find, "gaz", 3)),
                 ("visit", need(NeedKind::Key, "clé", 1)),
+                ("findItem", need(NeedKind::Find, "montre", 1)),
             ],
         );
         let mut profile = Profile::default();
+        profile.set_owned("montre", 1);
         profile.set_owned("gaz", 5);
         profile.set_owned("clé", 1);
         profile.set_quest("a", Some(QuestState::Done), 1);
@@ -271,5 +273,7 @@ mod tests {
         profile.spend(&a);
         assert_eq!(profile.owned("gaz"), 0);
         assert!(!profile.owned.contains_key("gaz"));
+        // À trouver, pas à remettre.
+        assert_eq!(profile.owned("montre"), 1);
     }
 }

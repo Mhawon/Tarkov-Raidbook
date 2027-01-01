@@ -181,10 +181,6 @@ fn log_files(session: &Path, kind: &str) -> Vec<PathBuf> {
     files
 }
 
-fn log_file(session: &Path, kind: &str) -> Option<PathBuf> {
-    log_files(session, kind).pop()
-}
-
 /// Lit un fichier ligne par ligne : certains font des centaines de mégaoctets.
 fn each_line(path: &Path, mut read: impl FnMut(&str)) {
     let Ok(file) = File::open(path) else { return };
@@ -588,12 +584,17 @@ struct Tail {
     position: u64,
     /// Fin de fichier sans retour à la ligne : le jeu est en train d'écrire.
     partial: Vec<u8>,
+    /// Suite du journal, apparue depuis.
+    next: Vec<PathBuf>,
 }
 
 impl Tail {
-    /// Suit ce fichier ; `skip` ignore ce qu'il contient déjà.
-    fn follow(&mut self, path: PathBuf, skip: bool) {
-        if path != self.path {
+    /// Suit le dernier de ces fichiers ; `skip` ignore ce qu'il contient déjà. Celui qui était suivi
+    /// est d'abord lu jusqu'au bout.
+    fn follow(&mut self, mut files: Vec<PathBuf>, skip: bool) {
+        if let Some(at) = files.iter().position(|f| *f == self.path) {
+            self.next = files.split_off(at + 1);
+        } else if let Some(path) = files.pop() {
             let position = if skip {
                 fs::metadata(&path).map_or(0, |m| m.len())
             } else {
@@ -602,13 +603,31 @@ impl Tail {
             *self = Self {
                 path,
                 position,
-                partial: Vec::new(),
+                ..Self::default()
             };
         }
     }
 
-    /// Lignes complètes ajoutées depuis la lecture précédente.
+    /// Lignes complètes ajoutées depuis la lecture précédente, dans tous les fichiers.
     fn lines(&mut self) -> std::io::Result<Vec<String>> {
+        let mut all = self.added()?;
+        for path in std::mem::take(&mut self.next) {
+            // Le jeu n'écrit plus dans l'ancien : sa dernière ligne est complète.
+            if !self.partial.is_empty() {
+                all.push(String::from_utf8_lossy(&self.partial).trim_end().to_owned());
+            }
+            *self = Self {
+                path,
+                ..Self::default()
+            };
+            // Illisible pour l'instant : il sera repris ici, et la suite après lui.
+            let Ok(lines) = self.added() else { break };
+            all.extend(lines);
+        }
+        Ok(all)
+    }
+
+    fn added(&mut self) -> std::io::Result<Vec<String>> {
         let mut file = File::open(&self.path)?;
         if file.metadata()?.len() < self.position {
             self.position = 0;
@@ -858,17 +877,18 @@ impl Session {
         }
         let mut changed = new;
         // Au lancement, une session finie depuis longtemps ne nous apprend rien.
-        let application = log_file(&self.dir, "application");
-        let skip = first && !application.as_deref().is_some_and(is_recent);
+        let application = log_files(&self.dir, "application");
+        let skip = first && !application.last().is_some_and(|path| is_recent(path));
         // Avant l'autre journal, qui s'appuie sur ce qu'il dit.
-        if let Some(path) = log_file(&self.dir, "backend") {
-            self.backend.follow(path, skip);
+        let backend = log_files(&self.dir, "backend");
+        if !backend.is_empty() {
+            self.backend.follow(backend, skip);
             for line in self.backend.lines().unwrap_or_default() {
                 self.camp.request(&line);
             }
         }
-        if let Some(path) = application {
-            self.application.follow(path, skip);
+        if !application.is_empty() {
+            self.application.follow(application, skip);
             for line in self.application.lines().unwrap_or_default() {
                 // Le début de la partie efface ce qui l'a précédée : le camp se lit avant.
                 let side = self.camp.side();
@@ -882,8 +902,9 @@ impl Session {
                 self.apply(shared, event, side, at);
             }
         }
-        if let Some(path) = log_file(&self.dir, "notifications") {
-            self.notifications.follow(path, skip);
+        let notifications = log_files(&self.dir, "notifications");
+        if !notifications.is_empty() {
+            self.notifications.follow(notifications, skip);
             for line in self.notifications.lines().unwrap_or_default() {
                 if line.contains("Got notification | UserMatchOver") {
                     self.over = true;
@@ -1304,11 +1325,14 @@ mod tests {
         let mut file = File::create(&path).unwrap();
         let logs = find_logs(dir.path().to_str().unwrap()).unwrap();
         assert_eq!(latest(&logs), Some(session.clone()));
-        assert_eq!(log_file(&session, "application"), Some(path.clone()));
+        assert_eq!(
+            log_files(&session, "application"),
+            std::slice::from_ref(&path)
+        );
         assert_eq!(find_logs(logs.to_str().unwrap()), Some(logs));
 
         let mut tail = Tail::default();
-        tail.follow(path, false);
+        tail.follow(vec![path], false);
         // Une ligne coupée en deux n'est lue qu'une fois complète.
         let (start, end) = LOCATION.split_at(LOCATION.len() - 60);
         write!(file, "{SCENE}{start}").unwrap();
@@ -1316,5 +1340,26 @@ mod tests {
         write!(file, "{end}").unwrap();
         assert_eq!(tail.lines().unwrap(), [LOCATION.trim_end()]);
         assert!(tail.lines().unwrap().is_empty());
+
+        // Deux nouveaux fichiers d'un coup : la fin du premier n'est pas perdue.
+        write!(file, "fin\ncoupée").unwrap();
+        fs::write(session.join("x application_001.log"), "un\n").unwrap();
+        fs::write(session.join("x application_002.log"), "deux\ntr").unwrap();
+        tail.follow(log_files(&session, "application"), false);
+        assert_eq!(tail.lines().unwrap(), ["fin", "coupée", "un", "deux"]);
+        fs::write(session.join("x application_002.log"), "deux\ntrois\n").unwrap();
+        tail.follow(log_files(&session, "application"), false);
+        assert_eq!(tail.lines().unwrap(), ["trois"]);
+
+        // Un fichier illisible un moment n'est pas sauté.
+        let late = session.join("x application_003.log");
+        fs::write(session.join("x application_004.log"), "cinq\n").unwrap();
+        let mut files = log_files(&session, "application");
+        files.insert(files.len() - 1, late.clone());
+        tail.follow(files, false);
+        assert!(tail.lines().unwrap().is_empty());
+        fs::write(late, "quatre\n").unwrap();
+        tail.follow(log_files(&session, "application"), false);
+        assert_eq!(tail.lines().unwrap(), ["quatre", "cinq"]);
     }
 }

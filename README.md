@@ -75,7 +75,7 @@ Everything else is in the **[full guide](docs/guide.fr.md)** (in French).
 
 ## Updates
 
-The tool looks for a new version in the public GitHub repository's releases, at launch and then every 6 hours, and offers to install it. Nothing is installed without a click, or during a raid. The file is verified, and your profiles and settings are kept. You can turn the check off in the settings, under "Application".
+The tool looks for a new version in the public GitHub repository's releases, at launch and then every 6 hours, and offers to install it, with what is new in every version you skipped. Nothing is installed without a click, or during a raid. The file is verified, and your profiles and settings are kept; if the new version does not start, the old one is put back. You can turn the check off in the settings, under "Application".
 
 ## Safety and limits
 

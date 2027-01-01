@@ -590,6 +590,7 @@ impl GameData {
             let extra = parser.each(&crate::extra::FILE.tasks, Parser::quest);
             replaced = crate::extra::add(&mut quests, extra);
         }
+        same_order(&mut quests);
         Ok(Self {
             maps,
             quests,
@@ -598,6 +599,25 @@ impl GameData {
             stations: Vec::new(),
             skipped: parser.skipped,
         })
+    }
+}
+
+/// Les mêmes équivalents sont listés dans un ordre ou un autre selon l'objectif : sans cela,
+/// « trouver » et « remettre » compteraient deux fois. Le premier ordre vu sert partout.
+fn same_order(quests: &mut [Quest]) {
+    let mut known: HashMap<Vec<String>, (Vec<String>, Vec<String>)> = HashMap::new();
+    let objectives = quests.iter_mut().flat_map(|q| &mut q.objectives);
+    for need in objectives.flat_map(|o| &mut o.needs) {
+        if need.ids.len() < 2 {
+            continue;
+        }
+        let mut sorted = need.ids.clone();
+        sorted.sort();
+        let (ids, names) = known
+            .entry(sorted)
+            .or_insert_with(|| (need.ids.clone(), need.names.clone()));
+        need.ids.clone_from(ids);
+        need.names.clone_from(names);
     }
 }
 
@@ -1622,5 +1642,24 @@ mod tests {
             places.join(" ")
         });
         assert_eq!(kept.collect::<Vec<_>>(), ["f n", "y", "f s", "y"]);
+    }
+
+    #[test]
+    fn the_same_choice_in_another_order_is_the_same_need() {
+        let tasks = br#"{"data":{"tasks":{"q":{"id":"q","name":"q","trader":"t","objectives":[
+            {"id":"1","type":"findItem","description":"d","count":15,"foundInRaid":true,"items":["b","a","c"]},
+            {"id":"2","type":"giveItem","description":"d","count":15,"foundInRaid":true,"items":["c","b","a"]}
+            ]}}}}"#;
+        let game = GameData::parse(b"{}", tasks, &Texts::default()).unwrap();
+        let quest = &game.quests[0];
+        let view = crate::quests::QuestView {
+            quest,
+            status: crate::profile::Status::Taken,
+            objectives: quest.objectives.iter().map(|o| (o, false)).collect(),
+            elsewhere: Vec::new(),
+        };
+        let all = crate::chain::gather(&[view], &crate::Profile::default());
+        assert_eq!(all.len(), 1);
+        assert_eq!((all[0].count, all[0].key().as_str()), (15, "b+2!"));
     }
 }

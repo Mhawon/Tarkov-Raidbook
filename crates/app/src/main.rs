@@ -85,6 +85,7 @@ fn main() -> eframe::Result {
     }
     diary::open(&dir);
     update::clean();
+    tiles::clean(&dir.join("cache"));
 
     let settings = Settings::load(&dir);
     let options = eframe::NativeOptions {

@@ -20,6 +20,10 @@ pub enum Error {
     },
     #[error("aucune carte utilisable dans les données")]
     NoMaps,
+    #[error("aucune quête dans les données")]
+    NoQuests,
+    #[error("fichier reçu inutilisable : {0}")]
+    Unusable(String),
     #[error("carte SVG illisible : {0}")]
     Svg(String),
     #[error("mise à jour refusée : {0}")]
@@ -84,6 +88,12 @@ pub fn on_failure(tell: fn(&str)) {
     let _ = FAILURE.set(tell);
 }
 
+pub(crate) fn tell(text: &str) {
+    if let Some(tell) = FAILURE.get() {
+        tell(text);
+    }
+}
+
 pub struct Client {
     agent: ureq::Agent,
 }
@@ -109,7 +119,7 @@ impl Default for Client {
 impl Fetcher for Client {
     fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, Error> {
         let result = self.get(url, etag);
-        if let (Err(error), Some(tell)) = (&result, FAILURE.get()) {
+        if let Err(error) = &result {
             tell(&error.to_string());
         }
         result
