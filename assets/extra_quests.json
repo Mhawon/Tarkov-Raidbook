@@ -1,0 +1,1191 @@
+{
+ "tasks": [
+  {
+   "id": "raidbook-failed-retreat",
+   "name": "raidbook-failed-retreat name",
+   "trader": "5c0647fdd443bc2504c2d371",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/The_Guiding_Hand_-_Failed_Retreat",
+   "minPlayerLevel": 0,
+   "taskRequirements": [],
+   "traderRequirements": [
+    {
+     "trader": "5c0647fdd443bc2504c2d371",
+     "requirementType": "level",
+     "compareMethod": ">=",
+     "value": 2
+    }
+   ],
+   "objectives": [
+    {
+     "id": "raidbook-failed-retreat-1",
+     "description": "raidbook-failed-retreat-1",
+     "type": "visit",
+     "optional": false,
+     "maps": [
+      "5704e5fad2720bc05b8b4567"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-failed-retreat-1",
+       "map": "5704e5fad2720bc05b8b4567",
+       "position": {
+        "x": 215.99,
+        "y": -6.34,
+        "z": -202.36
+       }
+      }
+     ]
+    },
+    {
+     "id": "raidbook-failed-retreat-2",
+     "description": "raidbook-failed-retreat-2",
+     "type": "visit",
+     "optional": false,
+     "maps": [
+      "5704e5fad2720bc05b8b4567"
+     ],
+     "zones": []
+    },
+    {
+     "id": "raidbook-failed-retreat-3",
+     "description": "raidbook-failed-retreat-3",
+     "type": "visit",
+     "optional": false,
+     "maps": [
+      "5704e5fad2720bc05b8b4567"
+     ],
+     "zones": []
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 275000
+     },
+     {
+      "item": "5d02778e86f774203e7dedbe",
+      "count": 2
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/c/cf/The_Guiding_Hand_-_Failed_Retreat_Banner.jpg/revision/latest"
+  },
+  {
+   "id": "raidbook-trails",
+   "name": "raidbook-trails name",
+   "trader": "5c0647fdd443bc2504c2d371",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/The_Guiding_Hand_-_Trails",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-failed-retreat",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-trails-1",
+     "description": "raidbook-trails-1",
+     "type": "findQuestItem",
+     "optional": false,
+     "maps": [
+      "5704e4dad2720bb55b8b4567"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-trails-1",
+       "map": "5704e4dad2720bb55b8b4567",
+       "position": {
+        "x": -338.35,
+        "y": 17.54,
+        "z": -165.53
+       }
+      }
+     ],
+     "questItem": "6b0843309a948e17c30168dc",
+     "count": 1
+    },
+    {
+     "id": "raidbook-trails-2",
+     "description": "raidbook-trails-2",
+     "type": "findQuestItem",
+     "optional": false,
+     "maps": [
+      "5704e3c2d2720bac5b8b4567"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-trails-2",
+       "map": "5704e3c2d2720bac5b8b4567",
+       "position": {
+        "x": 496.04,
+        "y": -16.73,
+        "z": 348.29
+       }
+      }
+     ],
+     "questItem": "6b0842fe4c6058f4a1003e6b",
+     "count": 1
+    },
+    {
+     "id": "raidbook-trails-3",
+     "description": "raidbook-trails-3",
+     "type": "findQuestItem",
+     "optional": false,
+     "maps": [
+      "56f40101d2720b2a4d8b45d6"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-trails-3",
+       "map": "56f40101d2720b2a4d8b45d6",
+       "position": {
+        "x": 650.64,
+        "y": 1.59,
+        "z": 124.94
+       }
+      }
+     ],
+     "questItem": "6b08434ea8a0597a3f0ca482",
+     "count": 1
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 275000
+     },
+     {
+      "item": "5c0fa877d174af02a012e1cf",
+      "count": 3
+     },
+     {
+      "item": "5d1b385e86f774252167b98a",
+      "count": 2
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/de/The_Guiding_Hand_-_Trails_Banner.jpg/revision/latest"
+  },
+  {
+   "id": "raidbook-the-mark",
+   "name": "raidbook-the-mark name",
+   "trader": "5c0647fdd443bc2504c2d371",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/The_Guiding_Hand_-_The_Mark",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-trails",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-the-mark-1",
+     "description": "raidbook-the-mark-1",
+     "type": "plantItem",
+     "optional": false,
+     "maps": [
+      "5704e4dad2720bb55b8b4567"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-the-mark-1",
+       "map": "5704e4dad2720bb55b8b4567",
+       "position": {
+        "x": -188.51,
+        "y": 41.31,
+        "z": -64.49
+       }
+      }
+     ],
+     "items": [
+      "6afee583485e0a6ca804e6bc"
+     ],
+     "count": 1
+    },
+    {
+     "id": "raidbook-the-mark-2",
+     "description": "raidbook-the-mark-2",
+     "type": "plantItem",
+     "optional": false,
+     "maps": [
+      "5704e5fad2720bc05b8b4567"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-the-mark-2",
+       "map": "5704e5fad2720bc05b8b4567",
+       "position": {
+        "x": -9.24,
+        "y": 20.93,
+        "z": 208.43
+       }
+      }
+     ],
+     "items": [
+      "6afee583485e0a6ca804e6bc"
+     ],
+     "count": 1
+    },
+    {
+     "id": "raidbook-the-mark-3",
+     "description": "raidbook-the-mark-3",
+     "type": "plantItem",
+     "optional": false,
+     "maps": [
+      "5704e554d2720bac5b8b456e"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-the-mark-3",
+       "map": "5704e554d2720bac5b8b456e",
+       "position": {
+        "x": -214.3,
+        "y": -1,
+        "z": -361.8
+       },
+       "bottom": -15.64,
+       "top": 13.64
+      }
+     ],
+     "items": [
+      "6afee583485e0a6ca804e6bc"
+     ],
+     "count": 1
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 275000
+     },
+     {
+      "item": "643ea5b23db6f9f57107d9fd",
+      "count": 2
+     },
+     {
+      "item": "6422e1ea3c0f06190302161a",
+      "count": 4
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/7f/The_Guiding_Hand_-_The_Mark_Banner.png/revision/latest"
+  },
+  {
+   "id": "raidbook-blind-ones",
+   "name": "raidbook-blind-ones name",
+   "trader": "5c0647fdd443bc2504c2d371",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/The_Guiding_Hand_-_Blind_Ones",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-trails",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-blind-ones-1",
+     "description": "raidbook-blind-ones-1",
+     "type": "shoot",
+     "optional": false,
+     "maps": [
+      "5704e3c2d2720bac5b8b4567",
+      "5704e4dad2720bb55b8b4567",
+      "5704e5fad2720bc05b8b4567"
+     ],
+     "zones": [],
+     "count": 2,
+     "targetNames": [
+      "AnyPmc"
+     ]
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 275000
+     },
+     {
+      "item": "5910968f86f77425cf569c32",
+      "count": 1
+     },
+     {
+      "item": "591094e086f7747caa7bb2ef",
+      "count": 1
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/36/The_Guiding_Hand_-_Blind_Ones_Banner.png/revision/latest"
+  },
+  {
+   "id": "raidbook-master-of-the-dark",
+   "name": "raidbook-master-of-the-dark name",
+   "trader": "5c0647fdd443bc2504c2d371",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/The_Guiding_Hand_-_Master_of_The_Dark",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-trails",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-master-of-the-dark-1",
+     "description": "raidbook-master-of-the-dark-1",
+     "type": "shoot",
+     "optional": false,
+     "maps": [
+      "5704e3c2d2720bac5b8b4567"
+     ],
+     "zones": [],
+     "count": 3,
+     "targetNames": [
+      "Any"
+     ]
+    },
+    {
+     "id": "raidbook-master-of-the-dark-2",
+     "description": "raidbook-master-of-the-dark-2",
+     "type": "shoot",
+     "optional": false,
+     "maps": [
+      "5714dbc024597771384a510d"
+     ],
+     "zones": [],
+     "count": 3,
+     "targetNames": [
+      "Any"
+     ]
+    },
+    {
+     "id": "raidbook-master-of-the-dark-3",
+     "description": "raidbook-master-of-the-dark-3",
+     "type": "shoot",
+     "optional": false,
+     "maps": [
+      "5704e4dad2720bb55b8b4567"
+     ],
+     "zones": [],
+     "count": 3,
+     "targetNames": [
+      "Any"
+     ]
+    },
+    {
+     "id": "raidbook-master-of-the-dark-4",
+     "description": "raidbook-master-of-the-dark-4",
+     "type": "shoot",
+     "optional": false,
+     "maps": [
+      "56f40101d2720b2a4d8b45d6"
+     ],
+     "zones": [],
+     "count": 3,
+     "targetNames": [
+      "Any"
+     ]
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 275000
+     },
+     {
+      "item": "55801eed4bdc2d89578b4588",
+      "count": 2
+     },
+     {
+      "item": "559ba5b34bdc2d1f1a8b4582",
+      "count": 4
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/91/The_Guiding_Hand_-_Master_of_The_Dark_Banner.png/revision/latest"
+  },
+  {
+   "id": "raidbook-in-beasts-skin",
+   "name": "raidbook-in-beasts-skin name",
+   "trader": "5c0647fdd443bc2504c2d371",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/The_Guiding_Hand_-_In_Beast's_Skin",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-trails",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-in-beasts-skin-1",
+     "description": "raidbook-in-beasts-skin-1",
+     "type": "taskStatus",
+     "optional": false,
+     "maps": [],
+     "zones": []
+    }
+   ],
+   "finishRewards": {
+    "items": []
+   },
+   "experience": 0,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/21/The_Guiding_Hand_-_In_Beast%27s_Skin_Banner.png/revision/latest"
+  },
+  {
+   "id": "raidbook-invitation",
+   "name": "raidbook-invitation name",
+   "trader": "5c0647fdd443bc2504c2d371",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/The_Guiding_Hand_-_Invitation",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-in-beasts-skin",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-invitation-1",
+     "description": "raidbook-invitation-1",
+     "type": "visit",
+     "optional": false,
+     "maps": [
+      "5704e3c2d2720bac5b8b4567"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-invitation-1",
+       "map": "5704e3c2d2720bac5b8b4567",
+       "position": {
+        "x": -268.23,
+        "y": 7.99,
+        "z": -411.44
+       }
+      },
+      {
+       "id": "raidbook-invitation-1",
+       "map": "5704e3c2d2720bac5b8b4567",
+       "position": {
+        "x": -156.91,
+        "y": 52.81,
+        "z": -271.65
+       }
+      }
+     ]
+    },
+    {
+     "id": "raidbook-invitation-2",
+     "description": "raidbook-invitation-2",
+     "type": "findQuestItem",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-invitation-2",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 61.5,
+        "y": -20,
+        "z": -13.2
+       }
+      }
+     ],
+     "questItem": "6b142e7ff4af5a7adb04ba95",
+     "count": 1
+    },
+    {
+     "id": "raidbook-invitation-3",
+     "description": "raidbook-invitation-3",
+     "type": "visit",
+     "optional": true,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": []
+    },
+    {
+     "id": "raidbook-invitation-4",
+     "description": "raidbook-invitation-4",
+     "type": "visit",
+     "optional": true,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": []
+    },
+    {
+     "id": "raidbook-invitation-5",
+     "description": "raidbook-invitation-5",
+     "type": "findQuestItem",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-invitation-5",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 61.5,
+        "y": -11,
+        "z": -13.2
+       }
+      }
+     ],
+     "questItem": "raidbook-rostekhnadzor-report",
+     "count": 1
+    },
+    {
+     "id": "raidbook-invitation-6",
+     "description": "raidbook-invitation-6",
+     "type": "findItem",
+     "optional": true,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [],
+     "items": [
+      "6b0845d2e75ad38c4d093c41"
+     ],
+     "count": 1
+    },
+    {
+     "id": "raidbook-invitation-7",
+     "description": "raidbook-invitation-7",
+     "type": "giveQuestItem",
+     "optional": false,
+     "maps": [],
+     "zones": [],
+     "questItem": "raidbook-rostekhnadzor-report",
+     "count": 1
+    },
+    {
+     "id": "raidbook-invitation-8",
+     "description": "raidbook-invitation-8",
+     "type": "findQuestItem",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-invitation-8",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 61.5,
+        "y": -11,
+        "z": -13.2
+       }
+      }
+     ],
+     "questItem": "raidbook-a-p-s-order",
+     "count": 1
+    },
+    {
+     "id": "raidbook-invitation-9",
+     "description": "raidbook-invitation-9",
+     "type": "giveQuestItem",
+     "optional": false,
+     "maps": [],
+     "zones": [],
+     "questItem": "raidbook-a-p-s-order",
+     "count": 1
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 400000
+     },
+     {
+      "item": "590c657e86f77412b013051d",
+      "count": 2
+     },
+     {
+      "item": "5d02797c86f774203f38e30a",
+      "count": 2
+     }
+    ]
+   },
+   "experience": 65000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/73/The_Guiding_Hand_-_Invitation_Banner.png/revision/latest"
+  },
+  {
+   "id": "raidbook-price-of-scientific-discovery",
+   "name": "raidbook-price-of-scientific-discovery name",
+   "trader": "54cb50c76803fa8b248b4571",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/The_Guiding_Hand_-_Price_of_Scientific_Discovery",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-invitation",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-price-of-scientific-discovery-1",
+     "description": "raidbook-price-of-scientific-discovery-1",
+     "type": "shoot",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [],
+     "count": 5,
+     "targetNames": [
+      "Povodyr's followers"
+     ]
+    },
+    {
+     "id": "raidbook-price-of-scientific-discovery-2",
+     "description": "raidbook-price-of-scientific-discovery-2",
+     "type": "visit",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-price-of-scientific-discovery-2",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 12.1,
+        "y": 5,
+        "z": 32
+       }
+      }
+     ]
+    },
+    {
+     "id": "raidbook-price-of-scientific-discovery-3",
+     "description": "raidbook-price-of-scientific-discovery-3",
+     "type": "visit",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-price-of-scientific-discovery-3",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 16.5,
+        "y": 5,
+        "z": 10.2
+       }
+      }
+     ]
+    },
+    {
+     "id": "raidbook-price-of-scientific-discovery-4",
+     "description": "raidbook-price-of-scientific-discovery-4",
+     "type": "visit",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-price-of-scientific-discovery-4",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": -43.2,
+        "y": 5,
+        "z": 59.6
+       }
+      }
+     ]
+    },
+    {
+     "id": "raidbook-price-of-scientific-discovery-5",
+     "description": "raidbook-price-of-scientific-discovery-5",
+     "type": "findQuestItem",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-price-of-scientific-discovery-5",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": -43.2,
+        "y": 5,
+        "z": 59.6
+       }
+      }
+     ],
+     "questItem": "raidbook-note-to-pyotr",
+     "count": 1
+    },
+    {
+     "id": "raidbook-price-of-scientific-discovery-6",
+     "description": "raidbook-price-of-scientific-discovery-6",
+     "type": "giveQuestItem",
+     "optional": false,
+     "maps": [],
+     "zones": [],
+     "questItem": "raidbook-note-to-pyotr",
+     "count": 1
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 400000
+     },
+     {
+      "item": "5d235bb686f77443f4331278",
+      "count": 1
+     }
+    ]
+   },
+   "experience": 65000,
+   "factionName": "Any",
+   "taskImageLink": null
+  },
+  {
+   "id": "raidbook-risk-management",
+   "name": "raidbook-risk-management name",
+   "trader": "5935c25fb3acc3127c3d8cd9",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Risk_Management",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-invitation",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-risk-management-1",
+     "description": "raidbook-risk-management-1",
+     "type": "findItem",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [
+      {
+       "id": "raidbook-risk-management-1",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 40.3,
+        "y": 5,
+        "z": 46
+       }
+      },
+      {
+       "id": "raidbook-risk-management-1",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 16.5,
+        "y": 5,
+        "z": 10.2
+       }
+      },
+      {
+       "id": "raidbook-risk-management-1",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 28,
+        "y": 5,
+        "z": 10.4
+       }
+      },
+      {
+       "id": "raidbook-risk-management-1",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": -32,
+        "y": 5,
+        "z": 58
+       }
+      },
+      {
+       "id": "raidbook-risk-management-1",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 28.4,
+        "y": 5,
+        "z": 68.8
+       }
+      },
+      {
+       "id": "raidbook-risk-management-1",
+       "map": "6abfb97d7cf98258c40ebf11",
+       "position": {
+        "x": 47.1,
+        "y": 5,
+        "z": 58.3
+       }
+      }
+     ],
+     "items": [
+      "6b0cdc0f5d133494da009eac"
+     ],
+     "count": 2,
+     "foundInRaid": true
+    },
+    {
+     "id": "raidbook-risk-management-2",
+     "description": "raidbook-risk-management-2",
+     "type": "giveItem",
+     "optional": false,
+     "maps": [],
+     "zones": [],
+     "items": [
+      "6b0cdc0f5d133494da009eac"
+     ],
+     "count": 2,
+     "foundInRaid": true
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "569668774bdc2da2298b4568",
+      "count": 1650
+     },
+     {
+      "item": "62307b7b10d2321fa8741921",
+      "count": 3
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/0b/Risk_Management_Banner.png/revision/latest"
+  },
+  {
+   "id": "raidbook-suspicious-med-history",
+   "name": "raidbook-suspicious-med-history name",
+   "trader": "54cb57776803fa99248b456e",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Suspicious_Med_History",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-invitation",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-suspicious-med-history-1",
+     "description": "raidbook-suspicious-med-history-1",
+     "type": "findItem",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [],
+     "items": [
+      "6b107659bb418733390b35a5"
+     ],
+     "count": 6,
+     "foundInRaid": true
+    },
+    {
+     "id": "raidbook-suspicious-med-history-2",
+     "description": "raidbook-suspicious-med-history-2",
+     "type": "giveItem",
+     "optional": false,
+     "maps": [],
+     "zones": [],
+     "items": [
+      "6b107659bb418733390b35a5"
+     ],
+     "count": 6,
+     "foundInRaid": true
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 275000
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/4/4a/Suspicious_Med_History_Banner.png/revision/latest"
+  },
+  {
+   "id": "raidbook-junction-station",
+   "name": "raidbook-junction-station name",
+   "trader": "5ac3b934156ae10c4430e83c",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Junction_Station",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-invitation",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-junction-station-1",
+     "description": "raidbook-junction-station-1",
+     "type": "findQuestItem",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [],
+     "questItem": "raidbook-node-3-logistics-hub-invoices",
+     "count": 1
+    },
+    {
+     "id": "raidbook-junction-station-2",
+     "description": "raidbook-junction-station-2",
+     "type": "giveQuestItem",
+     "optional": false,
+     "maps": [],
+     "zones": [],
+     "questItem": "raidbook-node-3-logistics-hub-invoices",
+     "count": 1
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 275000
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/f9/Junction_Station_Banner.png/revision/latest"
+  },
+  {
+   "id": "raidbook-strategic-reserve-reconnaissance",
+   "name": "raidbook-strategic-reserve-reconnaissance name",
+   "trader": "54cb50c76803fa8b248b4571",
+   "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Strategic_Reserve_-_Reconnaissance",
+   "minPlayerLevel": 0,
+   "taskRequirements": [
+    {
+     "task": "raidbook-invitation",
+     "status": [
+      "complete"
+     ]
+    }
+   ],
+   "traderRequirements": [],
+   "objectives": [
+    {
+     "id": "raidbook-strategic-reserve-reconnaissance-1",
+     "description": "raidbook-strategic-reserve-reconnaissance-1",
+     "type": "findItem",
+     "optional": false,
+     "maps": [
+      "6abfb97d7cf98258c40ebf11"
+     ],
+     "zones": [],
+     "items": [
+      "6b0845d2e75ad38c4d093c41"
+     ],
+     "count": 3,
+     "foundInRaid": true
+    },
+    {
+     "id": "raidbook-strategic-reserve-reconnaissance-2",
+     "description": "raidbook-strategic-reserve-reconnaissance-2",
+     "type": "giveItem",
+     "optional": false,
+     "maps": [],
+     "zones": [],
+     "items": [
+      "6b0845d2e75ad38c4d093c41"
+     ],
+     "count": 3,
+     "foundInRaid": true
+    }
+   ],
+   "finishRewards": {
+    "items": [
+     {
+      "item": "5449016a4bdc2d6f028b456f",
+      "count": 275000
+     },
+     {
+      "item": "6450ec2e7da7133e5a09ca96",
+      "count": 3
+     }
+    ]
+   },
+   "experience": 28000,
+   "factionName": "Any",
+   "taskImageLink": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/b/b3/Strategic_Reserve_-_Reconnaissance_Banner.png/revision/latest"
+  }
+ ],
+ "fr": {
+  "raidbook-failed-retreat name": "The Guiding Hand - Failed Retreat",
+  "raidbook-failed-retreat-1": "Inspecter la zone du transit vers Bois, sur Base militaire",
+  "raidbook-failed-retreat-2": "Inspecter le premier baraquement des gardes, sur Base militaire",
+  "raidbook-failed-retreat-3": "Inspecter le second baraquement des gardes, sur Base militaire",
+  "raidbook-trails name": "The Guiding Hand - Trails",
+  "raidbook-trails-1": "Trouver la note sur le corps, au transit de Phare vers Littoral",
+  "raidbook-trails-2": "Trouver la note sur le corps, au transit de Bois vers Phare",
+  "raidbook-trails-3": "Trouver la note sur le corps, au transit de Douanes vers Base militaire",
+  "raidbook-the-mark name": "The Guiding Hand - The Mark",
+  "raidbook-the-mark-1": "Cacher un Couteau du tueur aux sacs de sable, près de la sortie Mountain Pass de Phare",
+  "raidbook-the-mark-2": "Cacher un Couteau du tueur au bac à sable rouge, près de la sortie Cliff Descent de Base militaire",
+  "raidbook-the-mark-3": "Cacher un Couteau du tueur à l'épicéa, près de la sortie Climber's Trail de Littoral",
+  "raidbook-blind-ones name": "The Guiding Hand - Blind Ones",
+  "raidbook-blind-ones-1": "Éliminer 2 PMC sans mourir, sur Bois, Phare ou Base militaire",
+  "raidbook-master-of-the-dark name": "The Guiding Hand - Master of The Dark",
+  "raidbook-master-of-the-dark-1": "Éliminer 3 cibles quelconques entre 22 h et 6 h sur Bois",
+  "raidbook-master-of-the-dark-2": "Éliminer 3 cibles quelconques entre 22 h et 6 h sur Interchange",
+  "raidbook-master-of-the-dark-3": "Éliminer 3 cibles quelconques entre 22 h et 6 h sur Phare",
+  "raidbook-master-of-the-dark-4": "Éliminer 3 cibles quelconques entre 22 h et 6 h sur Douanes",
+  "raidbook-in-beasts-skin name": "The Guiding Hand - In Beast's Skin",
+  "raidbook-in-beasts-skin-1": "Terminer les trois épreuves de Povodyr : The Mark, Blind Ones et Master of The Dark. Ouvre les transits de Bois vers End of the Line",
+  "raidbook-rostekhnadzor-report Name": "Rostekhnadzor report",
+  "raidbook-a-p-s-order Name": "A.P.'s order",
+  "raidbook-invitation name": "The Guiding Hand - Invitation",
+  "raidbook-invitation-1": "Prendre le transit de Bois vers End of the Line",
+  "raidbook-invitation-2": "Trouver le dernier message de Boris, dans la petite pièce sous la salle de contrôle de la gare",
+  "raidbook-invitation-3": "Inspecter le lieu où Povodyr gardait ses prisonniers",
+  "raidbook-invitation-4": "Inspecter la salle de torture de Povodyr",
+  "raidbook-invitation-5": "Trouver le rapport Rostekhnadzor, dans la salle de contrôle, sous une table renversée",
+  "raidbook-invitation-6": "Trouver un plan des tunnels, qui donne un accès direct au bunker",
+  "raidbook-invitation-7": "Remettre le rapport",
+  "raidbook-invitation-8": "Trouver les données internes de TerraGroup, dans la salle de contrôle, sur des tiroirs",
+  "raidbook-invitation-9": "Remettre les données. Ouvre End of the Line dans le choix des cartes",
+  "raidbook-note-to-pyotr Name": "Note to Pyotr",
+  "raidbook-price-of-scientific-discovery name": "The Guiding Hand - Price of Scientific Discovery",
+  "raidbook-price-of-scientific-discovery-1": "Éliminer 5 suiveurs de Povodyr",
+  "raidbook-price-of-scientific-discovery-2": "Fouiller le hall du laboratoire (G1)",
+  "raidbook-price-of-scientific-discovery-3": "Fouiller le point de contrôle du laboratoire (T1)",
+  "raidbook-price-of-scientific-discovery-4": "Fouiller le bloc opératoire du laboratoire (R8)",
+  "raidbook-price-of-scientific-discovery-5": "Trouver un indice sur les documents, dans la main du scientifique mort du bloc opératoire (R8)",
+  "raidbook-price-of-scientific-discovery-6": "Remettre l'indice",
+  "raidbook-risk-management name": "Risk Management",
+  "raidbook-risk-management-1": "Trouver en partie : 2 serveurs NODE-3",
+  "raidbook-risk-management-2": "Remettre : 2 serveurs NODE-3",
+  "raidbook-suspicious-med-history name": "Suspicious Med History",
+  "raidbook-suspicious-med-history-1": "Trouver en partie : 6 dossiers médicaux NODE-3",
+  "raidbook-suspicious-med-history-2": "Remettre : 6 dossiers médicaux NODE-3",
+  "raidbook-node-3-logistics-hub-invoices Name": "NODE-3 logistics hub invoices",
+  "raidbook-junction-station name": "Junction Station",
+  "raidbook-junction-station-1": "Trouver les factures NODE-3, dans la locomotive du dépôt, à côté des escaliers vers les laboratoires",
+  "raidbook-junction-station-2": "Remettre les factures",
+  "raidbook-strategic-reserve-reconnaissance name": "Strategic Reserve - Reconnaissance",
+  "raidbook-strategic-reserve-reconnaissance-1": "Trouver en partie : 3 plans des tunnels",
+  "raidbook-strategic-reserve-reconnaissance-2": "Remettre : 3 plans des tunnels"
+ },
+ "en": {
+  "raidbook-failed-retreat name": "The Guiding Hand - Failed Retreat",
+  "raidbook-failed-retreat-1": "Investigate the Woods transit area on Reserve",
+  "raidbook-failed-retreat-2": "Investigate the first guard barracks on Reserve",
+  "raidbook-failed-retreat-3": "Investigate the second guard barracks on Reserve",
+  "raidbook-trails name": "The Guiding Hand - Trails",
+  "raidbook-trails-1": "Find the note on the body at the Lighthouse to Shoreline transit",
+  "raidbook-trails-2": "Find the note on the body at the Woods to Lighthouse transit",
+  "raidbook-trails-3": "Find the note on the body at the Customs to Reserve transit",
+  "raidbook-the-mark name": "The Guiding Hand - The Mark",
+  "raidbook-the-mark-1": "Stash a Killer's knife at the sandbags near the Mountain Pass exit on Lighthouse",
+  "raidbook-the-mark-2": "Stash a Killer's knife at the red sand container near the Cliff Descent exit on Reserve",
+  "raidbook-the-mark-3": "Stash a Killer's knife at the spruce tree next to the Climber's Trail exit on Shoreline",
+  "raidbook-blind-ones name": "The Guiding Hand - Blind Ones",
+  "raidbook-blind-ones-1": "Eliminate 2 PMC operatives without dying on Woods, Lighthouse, or Reserve",
+  "raidbook-master-of-the-dark name": "The Guiding Hand - Master of The Dark",
+  "raidbook-master-of-the-dark-1": "Eliminate 3 any target during 22:00 to 06:00 on Woods",
+  "raidbook-master-of-the-dark-2": "Eliminate 3 any target during 22:00 to 06:00 on Interchange",
+  "raidbook-master-of-the-dark-3": "Eliminate 3 any target during 22:00 to 06:00 on Lighthouse",
+  "raidbook-master-of-the-dark-4": "Eliminate 3 any target during 22:00 to 06:00 on Customs",
+  "raidbook-in-beasts-skin name": "The Guiding Hand - In Beast's Skin",
+  "raidbook-in-beasts-skin-1": "Complete all three Povodyr's trials: The Mark, Blind Ones and Master of The Dark. Opens the way to the facility",
+  "raidbook-rostekhnadzor-report Name": "Rostekhnadzor report",
+  "raidbook-a-p-s-order Name": "A.P.'s order",
+  "raidbook-invitation name": "The Guiding Hand - Invitation",
+  "raidbook-invitation-1": "Use the transit from Woods to End of the Line",
+  "raidbook-invitation-2": "Find Boris's last message, in the small room under the train station control room",
+  "raidbook-invitation-3": "Investigate the place where Povodyr held his prisoners",
+  "raidbook-invitation-4": "Investigate Povodyr's torture room",
+  "raidbook-invitation-5": "Locate and obtain the Rostekhnadzor report, in the control room under a flipped table",
+  "raidbook-invitation-6": "Locate and obtain a tunnel map providing direct access to the bunker",
+  "raidbook-invitation-7": "Hand over the report",
+  "raidbook-invitation-8": "Locate and obtain the internal TerraGroup data, in the control room on top of drawers",
+  "raidbook-invitation-9": "Hand over the data. Unlocks End of the Line in the location selection",
+  "raidbook-note-to-pyotr Name": "Note to Pyotr",
+  "raidbook-price-of-scientific-discovery name": "The Guiding Hand - Price of Scientific Discovery",
+  "raidbook-price-of-scientific-discovery-1": "Eliminate 5 Povodyr's followers",
+  "raidbook-price-of-scientific-discovery-2": "Search the laboratory lobby (G1)",
+  "raidbook-price-of-scientific-discovery-3": "Search the laboratory checkpoint (T1)",
+  "raidbook-price-of-scientific-discovery-4": "Search the laboratory operating room (R8)",
+  "raidbook-price-of-scientific-discovery-5": "Locate and obtain a clue about the documents, in the hand of the dead scientist in the operating room (R8)",
+  "raidbook-price-of-scientific-discovery-6": "Hand over the found clue",
+  "raidbook-risk-management name": "Risk Management",
+  "raidbook-risk-management-1": "Find in raid: 2 NODE-3 facility servers",
+  "raidbook-risk-management-2": "Hand over: 2 NODE-3 facility servers",
+  "raidbook-suspicious-med-history name": "Suspicious Med History",
+  "raidbook-suspicious-med-history-1": "Find in raid: 6 NODE-3 patient medical records",
+  "raidbook-suspicious-med-history-2": "Hand over: 6 NODE-3 patient medical records",
+  "raidbook-node-3-logistics-hub-invoices Name": "NODE-3 logistics hub invoices",
+  "raidbook-junction-station name": "Junction Station",
+  "raidbook-junction-station-1": "Find the NODE-3 logistics hub invoices, on the locomotive next to the stairs to the research facility",
+  "raidbook-junction-station-2": "Hand over the invoices",
+  "raidbook-strategic-reserve-reconnaissance name": "Strategic Reserve - Reconnaissance",
+  "raidbook-strategic-reserve-reconnaissance-1": "Find in raid: 3 Tunnel maps",
+  "raidbook-strategic-reserve-reconnaissance-2": "Hand over: 3 Tunnel maps"
+ }
+}

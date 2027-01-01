@@ -218,6 +218,7 @@ mod tests {
             traders: vec![],
             stations: Vec::new(),
             skipped: 0,
+            replaced: Vec::new(),
         }
     }
 

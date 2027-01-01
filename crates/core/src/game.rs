@@ -27,6 +27,7 @@ pub struct Texts {
     dicts: Vec<HashMap<String, String>>,
     /// Langue des noms fabriqués ici, faute de traduction.
     lang: Lang,
+    extra: bool,
 }
 
 impl Texts {
@@ -43,6 +44,7 @@ impl Texts {
         Ok(Self {
             dicts: dicts.collect::<Result<_, serde_json::Error>>()?,
             lang: Lang::default(),
+            extra: false,
         })
     }
 
@@ -55,6 +57,17 @@ impl Texts {
             .iter()
             .find_map(|d| d.get(key))
             .map(String::as_str)
+    }
+
+    /// Textes des quêtes ajoutées par l'outil ; l'anglais reste en dernier.
+    pub(crate) fn with_extra(mut self) -> Self {
+        let file = &*crate::extra::FILE;
+        if self.lang == Lang::Fr {
+            self.dicts.insert(0, file.fr.clone());
+        }
+        self.dicts.push(file.en.clone());
+        self.extra = true;
+        self
     }
 
     /// Texte anglais : ses fichiers sont toujours chargés, en dernier.
@@ -531,6 +544,8 @@ pub struct GameData {
     /// Constructions de la planque ; vide si la liste n'a pas pu être lue.
     pub stations: Vec<Station>,
     pub skipped: usize,
+    /// Quêtes de l'outil remplacées par les vraies : ancien et nouvel identifiant.
+    pub replaced: Vec<(String, String)>,
 }
 
 impl GameData {
@@ -569,16 +584,28 @@ impl GameData {
         };
         let mut maps = parser.each(&maps["data"]["maps"], Parser::map);
         merge_factory(&mut maps);
-        let quests = parser.each(&tasks["data"]["tasks"], Parser::quest);
+        let mut quests = parser.each(&tasks["data"]["tasks"], Parser::quest);
+        let mut replaced = Vec::new();
+        if texts.extra {
+            let extra = parser.each(&crate::extra::FILE.tasks, Parser::quest);
+            replaced = crate::extra::add(&mut quests, extra);
+        }
         Ok(Self {
             maps,
             quests,
+            replaced,
             traders: Vec::new(),
             stations: Vec::new(),
             skipped: parser.skipped,
         })
     }
 }
+
+/// Seuls sites d'où viennent les illustrations.
+const IMAGES: [&str; 2] = [
+    "https://assets.tarkov.dev/",
+    "https://static.wikia.nocookie.net/",
+];
 
 struct Parser<'a> {
     texts: &'a Texts,
@@ -937,7 +964,7 @@ impl Parser<'_> {
             reward: self.reward(v),
             given: self.stacks(&v["startRewards"]["items"]),
             image: text(&v["taskImageLink"])
-                .filter(|url| url.starts_with("https://assets.tarkov.dev/")),
+                .filter(|url| IMAGES.iter().any(|site| url.starts_with(site))),
             kappa: v["kappaRequired"].as_bool().unwrap_or(false),
             objectives: self.each(&v["objectives"], Self::objective),
         };

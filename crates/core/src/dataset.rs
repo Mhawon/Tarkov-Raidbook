@@ -155,7 +155,8 @@ pub fn load(
             what: "traductions",
             source,
         })?
-        .with_lang(lang);
+        .with_lang(lang)
+        .with_extra();
     let mut game =
         GameData::parse(&resources[0].body, &resources[1].body, &texts).map_err(|source| {
             Error::Parse {

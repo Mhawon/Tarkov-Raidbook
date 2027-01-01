@@ -17,7 +17,7 @@ use crate::overlay::wake;
 use crate::quest_card::{
     Card, GREY, focus_mark, paint_trader, quest_state, reason_text, search_field,
 };
-use crate::raid_sheet::{photo_of, photo_url};
+use crate::raid_sheet::photo_of;
 use crate::report;
 use crate::settings::Settings;
 use crate::state::{Page, Shared, TrackerStatus};
@@ -338,9 +338,7 @@ impl Dashboard {
         let shown = shown.or(self.selected.as_ref());
         let shown = data.game.quests.iter().find(|q| Some(&q.id) == shown);
         if !self.story || self.graph.is_some() {
-            let photo = self.access_shown(&data).and_then(photo_url);
-            let image = shown.and_then(|q| q.image.as_ref());
-            self.scene(Page::Quests, image.or(photo.as_ref()));
+            self.scene(Page::Quests, shown.and_then(|q| q.image.as_ref()));
         }
         if self.graph.is_some() {
             self.chain(ui, &view);
@@ -370,8 +368,6 @@ impl Dashboard {
             });
         if self.story {
             self.story_sheet(ui, &view);
-        } else if self.access_shown(&data).is_some() {
-            self.access(ui, &view);
         } else {
             self.dossier(ui, &view);
         }
@@ -502,6 +498,34 @@ impl Dashboard {
                 }
             },
         );
+    }
+
+    /// En tête de la liste d'une carte fermée : l'arbre des quêtes qui l'ouvrent.
+    fn access_row(&mut self, ui: &mut egui::Ui, view: &View) {
+        let opener = |q: &&Quest| {
+            let wiki = q.wiki.as_deref();
+            wiki.is_some_and(|w| w.ends_with("The_Guiding_Hand_-_Invitation"))
+        };
+        if self.pick != Pick::Map("end-of-the-line".to_owned()) {
+            return;
+        }
+        let Some(quest) = view.data.game.quests.iter().find(opener) else {
+            return;
+        };
+        if view.rules.status(quest) == Status::Done {
+            return;
+        }
+        let (rect, response) = row(ui, 34.0, false);
+        let lang = view.settings.lang;
+        let text = tr(lang, "Débloquer cette carte", "Unlock this map");
+        let at = Pos2::new(rect.left() + 10.0, rect.center().y - 9.0);
+        let width = rect.width() - 20.0;
+        line(ui.painter(), at, text, 15.0, theme::GOLD, width);
+        let hint = tr(lang, "Voir les quêtes à faire", "See the quests to do");
+        if response.on_hover_text(hint).clicked() {
+            self.graph = Some(Graph::new(quest.id.clone()));
+        }
+        ui.add_space(4.0);
     }
 
     fn quest_row(&mut self, ui: &mut egui::Ui, view: &View, quest: &QuestView) {

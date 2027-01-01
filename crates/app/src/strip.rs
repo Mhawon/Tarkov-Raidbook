@@ -247,12 +247,6 @@ impl Dashboard {
         if response.clicked() {
             self.pick = pick.clone();
             self.story = false;
-            // Une carte à débloquer s'ouvre sur la marche à suivre.
-            if let Pick::Map(key) = pick
-                && let Some(guide) = crate::access::guide(view.data, key)
-            {
-                self.selected = Some(guide);
-            }
         }
         if let Pick::Map(key) = pick
             && let Some(map) = family_map(view.data, key)

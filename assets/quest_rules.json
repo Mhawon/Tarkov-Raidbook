@@ -229,6 +229,13 @@
     "Réservée à l'édition « Edge of Darkness »",
     "Only for the \"Edge of Darkness\" edition"
    ]
+  },
+  "raidbook-failed-retreat": {
+   "name": "The Guiding Hand - Failed Retreat",
+   "note": [
+    "Histoire « Excursion » : garnison du port contactée par l'interphone de Littoral",
+    "\"Tour\" story: port garrison contacted through the Shoreline intercom"
+   ]
   }
  }
 }

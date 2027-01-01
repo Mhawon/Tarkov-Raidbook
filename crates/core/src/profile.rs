@@ -187,6 +187,22 @@ impl Profile {
         raid.map(Arc::make_mut)
     }
 
+    /// Reporte ce qui était noté sur des quêtes provisoires ; `replaced` : ancien et nouvel
+    /// identifiant. Le détail des objectifs n'a pas d'équivalent sûr.
+    pub fn adopt(&mut self, replaced: &[(String, String)]) {
+        for (old, new) in replaced {
+            if let Some(record) = self.quests.remove(old) {
+                self.quests.entry(new.clone()).or_insert(record);
+            }
+        }
+    }
+
+    pub fn holds_any(&self, replaced: &[(String, String)]) -> bool {
+        replaced
+            .iter()
+            .any(|(old, _)| self.quests.contains_key(old))
+    }
+
     pub fn state(&self, id: &str) -> Option<QuestState> {
         self.quests.get(id).map(|q| q.state)
     }
@@ -687,6 +703,17 @@ impl<'a> Rules<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provisional_quests_become_real() {
+        let mut profile = Profile::default();
+        profile.set_quest("raidbook-a", Some(QuestState::Done), 5);
+        let replaced = [("raidbook-a".to_owned(), "real".to_owned())];
+        assert!(profile.holds_any(&replaced));
+        profile.adopt(&replaced);
+        assert!(!profile.holds_any(&replaced));
+        assert_eq!(profile.state("real"), Some(QuestState::Done));
+    }
     use crate::Quota;
     use crate::game::Requirement;
 
@@ -765,6 +792,7 @@ mod tests {
             }],
             stations: vec![],
             skipped: 0,
+            replaced: Vec::new(),
         }
     }
 
