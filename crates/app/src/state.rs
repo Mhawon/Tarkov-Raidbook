@@ -127,6 +127,22 @@ pub struct Exits {
 }
 
 impl Exits {
+    /// Ajoute les extractions d'une lecture. Une fois le camp certain, celles de l'autre, prises
+    /// d'abord pour les siennes à cause d'un nom commun, sont retirées.
+    pub fn add(&mut self, keys: Vec<(Kind, String)>, game: &GameMap) {
+        for key in keys {
+            if !self.keys.contains(&key) {
+                self.keys.push(key);
+            }
+        }
+        let other = match self.side(game) {
+            Some(Side::Pmc) => Kind::ExtractScav,
+            Some(Side::Scav) => Kind::ExtractPmc,
+            None => return,
+        };
+        self.keys.retain(|(kind, _)| *kind != other);
+    }
+
     /// Camp de ces extractions. Celles qui sont communes, ou dont l'autre camp a une du même nom, ne
     /// disent rien ; si les deux camps restent, la lecture est douteuse.
     pub fn side(&self, game: &GameMap) -> Option<Side> {

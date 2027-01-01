@@ -2878,6 +2878,7 @@ impl MapFrame<'_> {
                 exits.keys.iter().any(mine)
             }
             None if !self.all_exits && self.other_side(marker.kind, game) => false,
+            _ if self.scav_exit(marker.kind, game) => true,
             _ if marker.kind == Kind::Boss => self.settings.bosses.contains(&marker.key),
             _ => self.kind_shown(marker.kind, game),
         }
@@ -2899,6 +2900,14 @@ impl MapFrame<'_> {
         } else {
             self.settings.toggle(kind);
         }
+    }
+
+    /// En Scav, les sorties utiles se montrent même si leur case est décochée, comme elle l'est au
+    /// départ.
+    fn scav_exit(&self, kind: Kind, game: &GameMap) -> bool {
+        let here = self.side.as_ref();
+        here.is_some_and(|(side, map)| *side == Side::Scav && *map == game.normalized_name)
+            && matches!(kind, Kind::ExtractScav | Kind::ExtractShared)
     }
 
     /// Extraction de l'autre camp, inutile dans cette partie.
