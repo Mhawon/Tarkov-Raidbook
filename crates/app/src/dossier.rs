@@ -80,7 +80,9 @@ impl Dashboard {
                             ui.spacing_mut().item_spacing.x = 0.0;
                             column(ui, width - SIDE - 28.0, |ui| {
                                 self.objectives(ui, view, &shown, map);
-                                self.gallery(ui, view, quest);
+                                if let Some(link) = &quest.wiki {
+                                    self.gallery(ui, lang, &quest.id, link);
+                                }
                             });
                             ui.add_space(28.0);
                             column(ui, SIDE, |ui| {
@@ -91,7 +93,9 @@ impl Dashboard {
                         });
                     } else {
                         self.objectives(ui, view, &shown, map);
-                        self.gallery(ui, view, quest);
+                        if let Some(link) = &quest.wiki {
+                            self.gallery(ui, lang, &quest.id, link);
+                        }
                         self.map(ui, view, &shown, &maps, map);
                         self.carried(ui, view, &shown);
                         self.rewards(ui, view, quest);
@@ -480,15 +484,14 @@ impl Dashboard {
         });
     }
 
-    /// Captures du wiki, en vignettes ; un clic les ouvre en grand.
-    fn gallery(&mut self, ui: &mut egui::Ui, view: &View, quest: &Quest) {
-        let lang = view.settings.lang;
-        let Some(link) = &quest.wiki else { return };
-        let wiki = self.shared.lock().wiki.get(&quest.id).cloned();
+    /// Captures d'une page du wiki, gardées sous la clé `key`, en vignettes ; un clic les ouvre en
+    /// grand.
+    pub(crate) fn gallery(&mut self, ui: &mut egui::Ui, lang: Lang, key: &str, link: &str) {
+        let wiki = self.shared.lock().wiki.get(key).cloned();
         let load = |ctx: &egui::Context| {
             let (ctx, cache) = (ctx.clone(), self.cache.clone());
             self.shared
-                .load_wiki(quest.id.clone(), link.clone(), cache, move || wake(&ctx));
+                .load_wiki(key.to_owned(), link.to_owned(), cache, move || wake(&ctx));
         };
         let title = tr(lang, "Repérages", "Screenshots");
         let images = match wiki {
