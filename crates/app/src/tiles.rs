@@ -304,11 +304,18 @@ impl Tiles {
 
     /// Icône d'un objet ; `None` tant qu'elle n'est pas arrivée.
     pub fn icon(&mut self, item: &str) -> Option<egui::TextureId> {
-        let url = format!("https://assets.tarkov.dev/{item}-icon.webp");
-        match self.image(&url) {
+        match self.icon_state(item) {
             Image::Ready(texture, _) => Some(texture),
             Image::Loading | Image::Missing => None,
         }
+    }
+
+    pub fn icon_state(&mut self, item: &str) -> Image {
+        // Objet décrit par nous : tarkov.dev n'en a pas d'icône.
+        if item.starts_with(tmo_core::EXTRA) {
+            return Image::Missing;
+        }
+        self.image(&format!("https://assets.tarkov.dev/{item}-icon.webp"))
     }
 
     /// Image quelconque, demandée au premier appel.

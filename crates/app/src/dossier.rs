@@ -119,7 +119,14 @@ impl Dashboard {
                 let (rect, _) = ui.allocate_exact_size(PICTURE, Sense::hover());
                 ui.painter().rect_filled(rect, 0.0, theme::BLACK);
                 if let Some(url) = &quest.image {
-                    paint_image(ui.painter(), rect, &mut self.tiles, url);
+                    match self.tiles.image(url) {
+                        Image::Ready(..) => {
+                            paint_image(ui.painter(), rect, &mut self.tiles, url);
+                        }
+                        // Le wiki refuse parfois la première demande : l'attente peut durer.
+                        Image::Loading => pending(ui.painter(), rect, false, lang),
+                        Image::Missing => pending(ui.painter(), rect, true, lang),
+                    }
                 }
                 let edge = Stroke::new(1.0, MUTED);
                 ui.painter()
@@ -580,17 +587,13 @@ impl Dashboard {
         painter.rect_filled(rect, 0.0, theme::BLACK);
         // Hors de l'écran, rien n'est téléchargé.
         if ui.is_rect_visible(rect) {
-            let wait = |text: &str| {
-                let font = egui::FontId::proportional(13.0);
-                painter.text(rect.center(), Align2::CENTER_CENTER, text, font, MUTED);
-            };
             match self.tiles.image(&image.preview) {
                 Image::Ready(texture, real) => {
                     let uv = theme::cover(real, size);
                     painter.image(texture, rect, uv, Color32::WHITE);
                 }
-                Image::Loading => wait(tr(lang, "Chargement…", "Loading…")),
-                Image::Missing => wait(tr(lang, "Image indisponible", "Image unavailable")),
+                Image::Loading => pending(painter, rect, false, lang),
+                Image::Missing => pending(painter, rect, true, lang),
             }
         }
         let edge = Stroke::new(1.0, if response.hovered() { BRIGHT } else { EDGE });
@@ -675,6 +678,16 @@ impl Dashboard {
             ctx.request_repaint();
         }
     }
+}
+
+/// À la place d'une image qui n'est pas là, ou pas encore.
+fn pending(painter: &egui::Painter, rect: egui::Rect, missing: bool, lang: Lang) {
+    let text = match missing {
+        false => tr(lang, "Chargement…", "Loading…"),
+        true => tr(lang, "Image indisponible", "Image unavailable"),
+    };
+    let font = egui::FontId::proportional(13.0);
+    painter.text(rect.center(), Align2::CENTER_CENTER, text, font, MUTED);
 }
 
 /// Même image du wiki, assez grande pour tout l'écran sans charger l'original.
