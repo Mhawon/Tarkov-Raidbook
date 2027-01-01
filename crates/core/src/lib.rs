@@ -39,7 +39,7 @@ mod update;
 mod victims;
 mod wiki;
 
-pub use api::{Client, Error, Fetched, Fetcher, GameMode, Lang};
+pub use api::{Client, Error, Fetched, Fetcher, GameMode, Lang, on_failure};
 pub use article::{Article, Block, INSIDE, Span, article, door_images};
 pub use cache::Store;
 pub use chain::{Gains, Wanted, gains, gather};

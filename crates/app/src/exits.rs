@@ -7,8 +7,8 @@
 use std::time::{Duration, Instant};
 
 use tmo_core::{listed_extracts, raid_time};
-use tmo_vision::Reader;
 
+use crate::diary;
 use crate::platform;
 use crate::state::{ExitScan, Exits, Origin, Shared};
 
@@ -80,7 +80,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             continue;
         }
         if reader.is_none() {
-            reader = Reader::new().ok();
+            reader = diary::reader("extractions");
         }
         let at = Instant::now();
         let (Some(reader), Some(image)) = (&reader, platform::capture_corner()) else {

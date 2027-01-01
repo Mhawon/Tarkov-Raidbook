@@ -11,6 +11,7 @@ use std::time::Duration;
 use tmo_core::{Client, Dataset, Station, Store, load_resource, same_name};
 use tmo_vision::{Glyph, Image, Reader, find_badges};
 
+use crate::diary;
 use crate::platform;
 use crate::state::Shared;
 use crate::tiles::decode;
@@ -147,7 +148,7 @@ pub fn run(shared: &Shared, cache: PathBuf, repaint: impl Fn()) {
             continue;
         };
         if reader.is_none() {
-            reader = Reader::new().ok();
+            reader = diary::reader("planque");
         }
         let (Some(reader), Some([left, top, width, height])) = (&reader, platform::front_area())
         else {

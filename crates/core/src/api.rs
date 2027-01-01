@@ -1,5 +1,6 @@
 //! Accès HTTP aux données publiques (json.tarkov.dev, fonds de carte).
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -76,6 +77,13 @@ pub trait Fetcher: Sync {
     fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, Error>;
 }
 
+static FAILURE: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Fait suivre à `tell` chaque échec du réseau, même ceux dont l'appelant ne dit rien.
+pub fn on_failure(tell: fn(&str)) {
+    let _ = FAILURE.set(tell);
+}
+
 pub struct Client {
     agent: ureq::Agent,
 }
@@ -100,6 +108,16 @@ impl Default for Client {
 
 impl Fetcher for Client {
     fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, Error> {
+        let result = self.get(url, etag);
+        if let (Err(error), Some(tell)) = (&result, FAILURE.get()) {
+            tell(&error.to_string());
+        }
+        result
+    }
+}
+
+impl Client {
+    fn get(&self, url: &str, etag: Option<&str>) -> Result<Fetched, Error> {
         let network = |e: ureq::Error| Error::Network {
             url: url.to_owned(),
             message: e.to_string(),

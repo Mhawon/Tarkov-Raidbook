@@ -5,10 +5,12 @@ use eframe::egui::{
 };
 use tmo_core::{ELITE, GameMode, Lang, PaceError, Release};
 
+use crate::bundle::{self, Bundle};
 use crate::engine::Command;
 use crate::hotkey::Action;
 use crate::notices::SLOW;
 use crate::overlay::{map_id, wake};
+use crate::platform;
 use crate::quest_card::Mark;
 use crate::settings::{DEFAULT_POSITION, DEFAULT_SIZE, Names, Settings};
 use crate::state::{ExitScan, Measure, Page, Shared, TrackerStatus, Trial, rank};
@@ -508,6 +510,7 @@ impl App {
                 "At startup, then every 6 hours. Nothing is installed without a click.",
             ),
         );
+        self.report(ui, lang);
         if let Update::Available(release) | Update::Failed(_, Some(release)) = &update
             && !release.notes.is_empty()
         {
@@ -522,6 +525,36 @@ impl App {
             let notes = RichText::new(&release.notes).color(BONE);
             ui.add(egui::Label::new(notes).wrap());
         }
+    }
+
+    /// Rapport de fonctionnement, à envoyer soi-même.
+    fn report(&self, ui: &mut egui::Ui, lang: Lang) {
+        let made = self.shared.lock().bundle.clone();
+        let color = match &made {
+            Bundle::Done(_) => GREEN,
+            Bundle::Failed(_) => theme::RED,
+            _ => MUTED,
+        };
+        let title = tr(lang, "Rapport", "Report");
+        row(ui, title, &bundle::about(lang, &made), color, |ui| {
+            let idle = made != Bundle::Running;
+            let button = egui::Button::new(tr(lang, "Créer le rapport", "Create the report"));
+            if ui.add_enabled(idle, button).clicked() {
+                let size = ui.ctx().input(|i| i.viewport().monitor_size);
+                let size = size.map_or("?".to_owned(), |s| format!("{:.0} × {:.0}", s.x, s.y));
+                let scale = ui.ctx().pixels_per_point();
+                let screen = format!("{size} points, échelle {scale}");
+                let ctx = ui.ctx().clone();
+                bundle::start(&self.shared, screen, move || wake(&ctx));
+            }
+            if let Bundle::Done(path) = &made
+                && ui
+                    .button(tr(lang, "Ouvrir le dossier", "Open the folder"))
+                    .clicked()
+            {
+                platform::reveal(path);
+            }
+        });
     }
 
     /// Fenêtre de prix par-dessus le jeu.

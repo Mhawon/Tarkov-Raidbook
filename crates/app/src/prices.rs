@@ -16,6 +16,7 @@ use tmo_core::{
 };
 use tmo_vision::{Image, Reader, find_title_bars};
 
+use crate::diary;
 use crate::platform;
 use crate::price_window::TITLE;
 use crate::state::Shared;
@@ -110,7 +111,7 @@ impl Engine {
             mode,
             lang,
             cache: cache.to_owned(),
-            reader: Reader::new().ok(),
+            reader: diary::reader("prix"),
             list: None,
             error: None,
             next: Some(Instant::now()),

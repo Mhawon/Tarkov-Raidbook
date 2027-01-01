@@ -15,6 +15,7 @@ use tmo_core::{
 };
 use tmo_vision::{Image, Line, Reader};
 
+use crate::diary;
 use crate::platform;
 use crate::scan_hud::FEED;
 use crate::state::Shared;
@@ -679,7 +680,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             repaint();
         }
         if reader.is_none() {
-            reader = Reader::new().ok();
+            reader = diary::reader("quêtes du jeu");
         }
         let current = match (&reader, &image, &data) {
             (Some(reader), Some(image), Some(data)) => {

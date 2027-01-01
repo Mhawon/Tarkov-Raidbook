@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tmo_core::{EndPage, Word, end_page, is_end_title, missing_values};
 use tmo_vision::{Image, Line, Reader};
 
+use crate::diary;
 use crate::platform;
 use crate::state::{Ended, Shared};
 use crate::traders::Frame;
@@ -67,7 +68,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
             continue;
         }
         if reader.is_none() {
-            reader = Reader::new().ok();
+            reader = diary::reader("fin de partie");
         }
         let (Some(reader), Some([left, top, width, height])) = (&reader, platform::front_area())
         else {
