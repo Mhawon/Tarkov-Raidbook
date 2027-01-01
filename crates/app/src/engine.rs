@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use tmo_core::{Client, GameMode, Lang, Progress, QuestState, Store, Tracker, TrackerError, load};
+use tmo_core::{
+    Client, EXTRA, GameMode, Lang, Progress, QuestState, Store, Tracker, TrackerError, load,
+};
 
 use crate::state::{Shared, TrackerStatus, rank};
 use crate::text::tr;
@@ -107,7 +109,9 @@ impl Engine {
                     count,
                     complete,
                 }) => {
-                    if self.session.as_ref().is_some_and(|s| s.mode == mode) {
+                    // Le site ne connaît pas les quêtes ajoutées par l'outil.
+                    let known = !id.starts_with(EXTRA);
+                    if known && self.session.as_ref().is_some_and(|s| s.mode == mode) {
                         self.counts.insert(id, (count, complete));
                         self.counts_due = Instant::now() + COUNT_DELAY;
                     }
@@ -119,14 +123,20 @@ impl Engine {
                 }
                 Ok(Command::Send {
                     mode,
-                    objectives,
-                    quests,
-                }) => self.write(mode, |tracker| {
-                    for (id, complete) in &objectives {
-                        tracker.set_objective(id, *complete)?;
+                    mut objectives,
+                    mut quests,
+                }) => {
+                    objectives.retain(|(id, _)| !id.starts_with(EXTRA));
+                    quests.retain(|(id, _)| !id.starts_with(EXTRA));
+                    if !objectives.is_empty() || !quests.is_empty() {
+                        self.write(mode, |tracker| {
+                            for (id, complete) in &objectives {
+                                tracker.set_objective(id, *complete)?;
+                            }
+                            tracker.set_quests(&quests)
+                        });
                     }
-                    tracker.set_quests(&quests)
-                }),
+                }
                 Err(RecvTimeoutError::Timeout) if self.loaded.is_none() => self.configure(&repaint),
                 Err(RecvTimeoutError::Timeout) => self.connect(),
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -176,6 +186,9 @@ impl Engine {
             match result {
                 Ok(data) => {
                     self.loaded = Some(wanted);
+                    if state.profiles.get(wanted.0).holds_any(&data.game.replaced) {
+                        state.profiles.edit(wanted.0).adopt(&data.game.replaced);
+                    }
                     state.data = Some(Arc::new(data));
                 }
                 Err(error) => state.data_error = Some(error.to_string()),

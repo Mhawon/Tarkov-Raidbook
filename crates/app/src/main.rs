@@ -1,6 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-mod access;
 mod chain;
 mod compare;
 mod cultists;

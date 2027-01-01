@@ -6,8 +6,8 @@ use eframe::egui::{
     self, Align2, Color32, Frame, Margin, Pos2, RichText, Sense, Stroke, StrokeKind, Vec2,
 };
 use tmo_core::{
-    Dataset, GameMap, Lang, MapConfig, NeedKind, Objective, Point, Quest, QuestView, Rect, Stack,
-    Status, WikiImage, whole,
+    Dataset, EXTRA, GameMap, Lang, MapConfig, NeedKind, Objective, Point, Quest, QuestView, Rect,
+    Stack, Status, WikiImage, whole,
 };
 
 use crate::dashboard::{Dashboard, View, signed};
@@ -177,6 +177,17 @@ impl Dashboard {
                     card.more(ui, shown);
                 });
                 card.conditions(ui, shown);
+                if quest.id.starts_with(EXTRA) {
+                    let text = tr(
+                        lang,
+                        "Pas encore chez tarkov.dev, décrite d'après le wiki : les journaux ne la \
+                         suivent pas, à marquer prise et terminée à la main. Points approximatifs.",
+                        "Not on tarkov.dev yet, described from the wiki: logs do not track it, \
+                         mark it taken and completed by hand. Markers are approximate.",
+                    );
+                    let text = RichText::new(text).size(12.5).color(MUTED);
+                    ui.add(egui::Label::new(text).wrap());
+                }
             });
         });
     }

@@ -8,6 +8,7 @@ mod check;
 mod cultists;
 mod dataset;
 mod exits;
+mod extra;
 mod extracts;
 mod foes;
 mod game;
@@ -46,6 +47,7 @@ pub use check::{Doubt, Hint, Question, hints};
 pub use cultists::{AMULET, Combo, Good, LONG, Offering, PLACES, QUESTS, Ritual, combos, rituals};
 pub use dataset::{Dataset, load, load_resource};
 pub use exits::{ExitPage, exit_page, exit_pages, exit_twin, short_exits};
+pub use extra::EXTRA;
 pub use extracts::{listed_extracts, raid_time};
 pub use foes::{Foe, Part, Shield, Slot, Worn, shots};
 pub use game::{

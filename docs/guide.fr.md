@@ -222,7 +222,7 @@ Tarkov.dev n'a pas encore de fond pour cette carte. En attendant, l'étage des l
 
 Les caisses et portes à cadenas remplacent les conteneurs, pas encore publiés. Le fond et les conteneurs de tarkov.dev prendront la place tout seuls dès leur parution.
 
-Pour l'ouvrir : page « Quêtes », passer aux cartes, choisir End of the Line, puis « Débloquer cette carte ». La ligne « The Guiding Hand » de Jaeger y est décrite étape par étape, avec les photos du wiki. Tarkov.dev ne publie pas encore ces quêtes : elles ne sont pas suivies, et rejoindront la liste toutes seules.
+La ligne de quêtes qui l'ouvre, « The Guiding Hand », est chez Jaeger dans la page « Quêtes », avec les cinq quêtes qui la suivent chez les autres marchands. « Débloquer cette carte », en tête de la liste de la carte, montre l'arbre à suivre. Tarkov.dev ne les publie pas encore : elles sont décrites d'après le wiki, avec des points approximatifs, et les journaux ne les suivent pas. Les marquer à la main, ou lancer une lecture du jeu. L'avancement passera aux vraies quêtes dès leur parution.
 
 ### Temps de trajet
 
