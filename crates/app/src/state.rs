@@ -13,6 +13,8 @@ use tmo_core::{
     finished_steps, load_catalog, named_images, now, quest_images, visited,
 };
 
+use crate::bundle::Bundle;
+use crate::diary;
 use crate::engine::Command;
 use crate::hotkey::Action;
 use crate::journal::Past;
@@ -414,6 +416,8 @@ pub struct State {
     pub update_ask: Option<Ask>,
     /// Les réglages doivent montrer la mise à jour.
     pub show_update: bool,
+    /// Rapport de fonctionnement, créé depuis les réglages.
+    pub bundle: Bundle,
     /// Remplacé par une nouvelle version : l'outil doit se fermer.
     pub quit: bool,
 }
@@ -631,6 +635,10 @@ impl State {
         };
         let steps = finished_steps(quest, &map.id, fix.map(|f| &f.pos), todo);
         steps.into_iter().cloned().collect()
+    }
+
+    pub fn origin(&self) -> Option<(Origin, Side)> {
+        self.side
     }
 
     pub fn side(&self) -> Option<Side> {
@@ -917,6 +925,7 @@ impl Shared {
             update: Update::default(),
             update_ask: None,
             show_update: false,
+            bundle: Bundle::default(),
             quit: false,
         };
         Self {
@@ -924,6 +933,10 @@ impl Shared {
             dir,
             commands,
         }
+    }
+
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
     }
 
     /// À garder le moins longtemps possible : le fil de travail attend aussi ce verrou.
@@ -957,6 +970,10 @@ impl Shared {
             }
         }
         let spent = spent(&stash, profile);
+        diary::note(&format!(
+            "Quêtes modifiées ({}) : {changes:?}",
+            mode.as_str()
+        ));
         let sent = to_send(&before, &changes);
         shared.forget_pending(mode, &changes);
         shared.undo = Some(Undo {

@@ -9,7 +9,7 @@ use tmo_core::{
     Rules, Shelf, Span, Spot, Stack, Use, now,
 };
 
-use crate::compare::{Col, brief, rank, specs_side};
+use crate::compare::{Col, brief, offer, rank, specs_side};
 use crate::dashboard::{Dashboard, LIST_WIDTH, ROW, View, line, row};
 use crate::dossier::{
     Dot, MARGIN, SIDE, SLOT, TWO_COLUMNS, column, framed, grouped, link, portrait, section, slot,
@@ -394,7 +394,24 @@ impl Dashboard {
         }
         about.retain(|text| !text.is_empty());
         let under = icon.left_bottom() + Vec2::new(icon.width() + 10.0, -17.0);
-        line(ui.painter(), under, &about.join(", "), 12.5, MUTED, width);
+        // Sur la seconde ligne, pour laisser sa place au nom.
+        let price = worth(item).map_or(0.0, |price| {
+            let text = format!("{} ₽", grouped(price));
+            let painter = ui.painter();
+            let text = painter.layout_no_wrap(text, egui::FontId::proportional(12.5), BONE);
+            let taken = text.size().x;
+            let at = egui::Pos2::new(rect.right() - 12.0 - taken, under.y);
+            painter.galley(at, text, BONE);
+            taken + 10.0
+        });
+        line(
+            ui.painter(),
+            under,
+            &about.join(", "),
+            12.5,
+            MUTED,
+            width - price,
+        );
         self.item_menu(&response, catalog, item, lang);
         if response.clicked() {
             self.items.open(item.id.clone());
@@ -493,6 +510,7 @@ impl Dashboard {
                 }
                 facts.retain(|f| !f.is_empty());
                 ui.add(egui::Label::new(RichText::new(facts.join(", ")).color(MUTED)).wrap());
+                main_prices(ui, view, catalog, item);
                 ui.horizontal(|ui| {
                     let spots = pinned(catalog, item);
                     if let Some((map, ..)) = spots.first() {
@@ -1083,6 +1101,45 @@ fn detail(ui: &mut egui::Ui, text: &str) {
         let text = RichText::new(text).size(12.5).color(MUTED);
         ui.add(egui::Label::new(text).wrap());
     });
+}
+
+/// Valeur d'un objet en un nombre : au marché, sinon chez le marchand qui en donne le plus.
+fn worth(item: &Item) -> Option<u64> {
+    let flea = item.flea.filter(|_| !item.no_flea);
+    flea.or(item.sell.as_ref().map(|(_, price)| *price))
+}
+
+/// Les prix qui comptent, sous le nom de l'objet ; le détail est dans la colonne de droite.
+fn main_prices(ui: &mut egui::Ui, view: &View, catalog: &Catalog, item: &Item) {
+    if item.group == Group::Quest {
+        return;
+    }
+    let lang = view.settings.lang;
+    match item.flea.filter(|_| !item.no_flea) {
+        Some(price) => price_line(ui, price, tr(lang, "au marché", "on the flea market")),
+        None => {
+            let text = if item.no_flea {
+                tr(lang, "Interdit au marché", "Banned from the flea market")
+            } else {
+                tr(lang, "Prix du marché inconnu", "Flea market price unknown")
+            };
+            ui.label(RichText::new(text).size(13.0).color(MUTED));
+        }
+    }
+    if let Some((trader, price)) = &item.sell {
+        let text = tr(lang, "si vendu à", "if sold to");
+        price_line(ui, *price, &format!("{text} {}", trader_name(lang, trader)));
+    }
+    if let Some(offer) = offer(view, catalog, item)
+        && let Some((trader, level)) = offer.trader
+    {
+        let (text, rank) = (
+            tr(lang, "à l'achat chez", "to buy from"),
+            tr(lang, "niveau", "level"),
+        );
+        let text = format!("{text} {}, {rank} {level}", trader_name(lang, trader));
+        price_line(ui, offer.price, &text);
+    }
 }
 
 fn price_line(ui: &mut egui::Ui, price: u64, about: &str) {

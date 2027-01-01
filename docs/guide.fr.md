@@ -32,6 +32,7 @@ Les actions rares sont dans un menu, au clic droit :
 
 - **Encyclopédie** : catégories en haut (clés, munitions, quêtes, armes…), puis subdivisions, puis recherche en français ou en anglais, sans se soucier des tirets ni des accents (« rbvo »). Une clé montre sa porte, ce qu'il y a derrière et où la trouver ; « Voir sur la carte » l'épingle sur la grande carte. Les textes du wiki sont en anglais, sauf les noms et les phrases courantes.
 - **Boss** (dans l'encyclopédie) : la silhouette du jeu donne la santé et la classe de protection de chaque partie du corps, et le nombre de tirs pour tuer en ne touchant qu'elle, avec la balle choisie à droite. Cliquer sur une partie classe les balles, la meilleure de chaque calibre. La tête et le torse tuent à zéro ; ailleurs, les dégâts en trop passent au reste du corps, multipliés par 0,49 (bras), 0,7 (jambes) ou 1,05 (ventre). C'est une estimation, pour la tenue habituelle et sans compter l'usure de la protection. Suivent les cartes où il vient, avec sa chance, et son équipement. Les gardes ont aussi leur fiche.
+- **Prix** : sous le nom de l'objet, au marché, à la revente et à l'achat ; la liste montre celui du marché, sinon la meilleure revente.
 - **Munitions** et **Protections** s'ouvrent sur un tableau. Un clic sur un titre de colonne trie, un clic sur une ligne ouvre la fiche. Pour les munitions, choisir un calibre : trois cases donnent celle qui perce le mieux, celle qui blesse le plus sans protection et la meilleure en vente au niveau actuel. Les colonnes 1 à 6 sont la chance de percer une protection neuve de cette classe au premier tir ; c'est une estimation, le jeu ne publie pas sa formule. « Résistance » est la durabilité rapportée au matériau : à durabilité égale, l'aramide tient plus longtemps que la céramique. Les prix grisés demandent un niveau ou une quête de plus.
 - **Besoins** : tout ce que demandent les quêtes en cours, disponibles, ou toutes celles à venir, additionné. Les objets déjà en réserve se comptent à la main, comme dans l'arbre.
 - Sur la carte, survoler une porte à clé affiche sa photo ; un clic l'agrandit et donne accès à la fiche de la clé.
@@ -257,6 +258,17 @@ Quand une quête est prise, rendue ou échouée, le jeu l'écrit dans ses journa
 ## Carte de la partie en cours
 
 La carte s'ouvre sur le bon lieu dès que le jeu commence à la charger. L'outil lit pour cela les journaux que le jeu écrit dans son dossier `Logs`. S'il ne trouve pas le dossier du jeu, l'indiquer dans la page « Réglages ».
+
+## Rapport de fonctionnement
+
+« Réglages », « Application », « Créer le rapport » réunit dans un `.zip`, posé sur le Bureau, de quoi comprendre un problème sur un autre PC. L'outil ne l'envoie à personne.
+
+- `resume.txt`, à lire en premier : version, Windows, écran, état de chaque partie de l'outil, derniers échecs, nombre de lectures par sujet.
+- `journal/` : ce qui s'est passé dans l'outil, et tout texte lu à l'écran, avec l'heure. Il est tenu en continu dans le dossier de l'outil, 8 Mo au plus ; aucune image n'y est gardée.
+- `quetes.txt` : état de chaque quête, et ce qui la bloque.
+- `profils/`, `reglages.json`, `jeu/` : progression des deux modes et copies récentes, réglages, lignes utiles des journaux du jeu.
+
+Retirés : tokens TarkovTracker, nom du compte Windows, adresse IP, identifiants de personnage. Les parties jouées et les pseudonymes lus sur les écrans de fin y sont.
 
 ## TarkovTracker (facultatif)
 

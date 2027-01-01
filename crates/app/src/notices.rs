@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use tmo_core::{QuestState, finished_quests};
 use tmo_vision::{Image, Reader};
 
+use crate::diary;
 use crate::platform;
 use crate::state::{Shared, Trial};
 use crate::traders::Frame;
@@ -122,7 +123,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         let mut lines = Vec::new();
         if lit(&image, frame.scale()) {
             if reader.is_none() {
-                reader = Reader::new().ok();
+                reader = diary::reader("notifications");
             }
             let read = reader.as_ref().and_then(|r| r.read(&image).ok());
             lines = read.unwrap_or_default();

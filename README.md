@@ -84,6 +84,10 @@ The tool looks for a new version in the public GitHub repository's releases, at 
 - Screen images are neither saved nor sent.
 - Profiles and settings stay on your PC, in `%LOCALAPPDATA%\TarkovRaidbook`. The optional TarkovTracker token is stored there in plain text and is only sent to TarkovTracker.
 
+## Reporting a problem
+
+"Settings", "Application", "Create the report" puts a `.zip` on the Desktop, for you to send: tool log, texts read on screen, errors, settings, quests and raids. The TarkovTracker token, the Windows account name and the character identifiers are removed; nicknames read on the end of raid screens stay in it.
+
 ## Building
 
 ```sh

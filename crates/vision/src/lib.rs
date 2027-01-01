@@ -154,7 +154,11 @@ pub struct Reader {
     /// Classe 0 = « rien » (CTC), puis les caractères, puis l'espace.
     classes: Vec<&'static str>,
     options: RunOptions,
+    watch: Option<(&'static str, Watch)>,
 }
+
+/// Reçoit le nom donné au lecteur et chaque texte lu, ou l'erreur.
+pub type Watch = fn(&'static str, &str);
 
 impl Reader {
     pub fn new() -> Result<Self, String> {
@@ -168,7 +172,23 @@ impl Reader {
             reader: load(READER)?,
             classes,
             options: RunOptions::default().with_thread_pool(Some(pool)),
+            watch: None,
         })
+    }
+
+    /// Fait suivre à `tell` tout ce qui sera lu.
+    pub fn watched(mut self, name: &'static str, tell: Watch) -> Self {
+        self.watch = Some((name, tell));
+        self
+    }
+
+    fn tell<T>(&self, read: &Result<T, String>, text: impl FnOnce(&T) -> String) {
+        if let Some((name, tell)) = self.watch {
+            match read {
+                Ok(read) => tell(name, &text(read)),
+                Err(error) => tell(name, &format!("! {error}")),
+            }
+        }
     }
 
     /// Texte des lignes, de haut en bas.
@@ -179,6 +199,15 @@ impl Reader {
 
     /// Lignes de texte, de haut en bas.
     pub fn read_lines(&self, image: &Image) -> Result<Vec<Line>, String> {
+        let read = self.lines(image);
+        self.tell(&read, |lines| {
+            let texts: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
+            texts.join(" / ")
+        });
+        read
+    }
+
+    fn lines(&self, image: &Image) -> Result<Vec<Line>, String> {
         if image.width < 32 || image.height < 32 {
             return Ok(Vec::new());
         }
@@ -188,7 +217,7 @@ impl Reader {
         let mut lines = Vec::new();
         for area in self.detect(image)? {
             let part = image.crop(area);
-            let text = self.read_line(&part)?;
+            let text = self.line(&part)?;
             if !text.is_empty() {
                 let back = part.back();
                 lines.push(Line {
@@ -250,6 +279,12 @@ impl Reader {
 
     /// Texte d'une image qui ne contient qu'une ligne, sans la chercher.
     pub fn read_line(&self, image: &Image) -> Result<String, String> {
+        let read = self.line(image);
+        self.tell(&read, String::clone);
+        read
+    }
+
+    fn line(&self, image: &Image) -> Result<String, String> {
         if image.width == 0 || image.height == 0 {
             return Ok(String::new());
         }

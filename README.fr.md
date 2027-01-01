@@ -83,6 +83,10 @@ L'outil cherche une nouvelle version dans les releases du dépôt GitHub public,
 - Profils et réglages restent sur le PC, dans `%LOCALAPPDATA%\TarkovRaidbook`. Le token TarkovTracker, facultatif, y est en clair et n'est envoyé qu'à TarkovTracker.
 - Les textes du wiki sont en grande partie en anglais.
 
+## Signaler un problème
+
+« Réglages », « Application », « Créer le rapport » pose un `.zip` sur le Bureau, à envoyer soi-même : journal de l'outil, textes lus à l'écran, erreurs, réglages, quêtes et parties. Le token TarkovTracker, le nom du compte Windows et les identifiants de personnage en sont retirés ; les pseudonymes lus sur les écrans de fin de partie y restent.
+
 ## Compiler
 
 ```sh

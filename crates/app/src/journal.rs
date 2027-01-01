@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use tmo_core::{Dataset, GameMode, QuestEvent, QuestState, Raid, Side, log_time, now};
 
+use crate::diary;
 use crate::engine::Command;
 use crate::platform;
 use crate::state::{Origin, Shared, TrackerStatus, rank};
@@ -243,6 +244,90 @@ fn history(logs: &Path, since: u64) -> [Vec<QuestEvent>; 2] {
         events.sort_by_key(|e| e.at);
     }
     found
+}
+
+/// Remplace les identifiants de personnage, toujours par le même nom : comparés, ils disent le camp.
+fn nameless(line: &str, known: &mut Vec<String>) -> String {
+    const LENGTH: usize = 24;
+    let mut out = String::new();
+    for part in line.split_inclusive(|c: char| !c.is_ascii_alphanumeric()) {
+        let id = part.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        if id.len() != LENGTH || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            out += part;
+            continue;
+        }
+        let place = known.iter().position(|k| k == id).unwrap_or_else(|| {
+            known.push(id.to_owned());
+            known.len() - 1
+        });
+        out += &format!("<personnage {}>{}", place + 1, &part[LENGTH..]);
+    }
+    for mark in ["Ip: ", "Sid: ", "AccountId:"] {
+        let mut parts = out.split(mark);
+        let mut clean = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            let end = part.find([',', '\'']).unwrap_or(part.len());
+            clean += &format!("{mark}<retiré>{}", &part[end..]);
+        }
+        out = clean;
+    }
+    out
+}
+
+/// Lignes utiles à l'outil dans les dernières sessions du jeu, pour le rapport.
+pub fn excerpts(chosen: &str) -> Vec<(String, String)> {
+    const SESSIONS: usize = 5;
+    const LINES: usize = 5000;
+    let Some(logs) = find_logs(chosen) else {
+        return Vec::new();
+    };
+    let entries = fs::read_dir(logs).into_iter().flatten().flatten();
+    let mut sessions: Vec<_> = entries.map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    // La date est au début du nom.
+    sessions.sort();
+    let recent = sessions.iter().rev().take(SESSIONS);
+    recent
+        .map(|session| {
+            let (mut lines, mut known) = (Vec::new(), Vec::new());
+            for path in log_files(session, "application") {
+                each_line(&path, |line| {
+                    if parse(line).is_some() || line.contains("|CompleteSelectedProfile ") {
+                        lines.push((log_time(line), nameless(line, &mut known)));
+                    }
+                });
+            }
+            for path in log_files(session, "backend") {
+                each_line(&path, |line| {
+                    let useful = [
+                        "/client/insurance/items/list/cost",
+                        "/client/raid/configuration",
+                        "/client/match/local/end",
+                    ];
+                    if line.contains("---> Request") && useful.iter().any(|u| line.contains(u)) {
+                        lines.push((log_time(line), nameless(line, &mut known)));
+                    }
+                });
+            }
+            for path in log_files(session, "notifications") {
+                let mut messages = Notifications::default();
+                each_line(&path, |line| {
+                    if line.contains("Got notification | UserMatchOver") {
+                        lines.push((log_time(line), nameless(line, &mut known)));
+                    }
+                    if let Some(quest) = messages.quest(line) {
+                        let text = format!("Quête {} : {:?}", quest.id, quest.state);
+                        lines.push((Some(quest.at), format!("{} {text}", diary::stamp(quest.at))));
+                    }
+                });
+            }
+            lines.sort_by_key(|(at, _)| *at);
+            let skip = lines.len().saturating_sub(LINES);
+            let kept = lines.into_iter().skip(skip);
+            let text = kept.map(|(_, line)| line + "\n").collect();
+            let name = session.file_name().unwrap_or_default();
+            (name.to_string_lossy().into_owned(), text)
+        })
+        .collect()
 }
 
 /// Heure réelle d'une ligne : le jeu écrit celle de l'ordinateur, sans fuseau.
@@ -592,6 +677,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
     let mut unsent = Vec::new();
     let mut first = true;
     let mut presence = Presence::default();
+    let mut follower = diary::Follower::default();
     loop {
         let game_dir = shared.lock().settings.game_dir.clone();
         let logs = find_logs(&game_dir);
@@ -629,6 +715,7 @@ pub fn run(shared: &Shared, repaint: impl Fn()) {
         changed |= place_news(shared);
         changed |= take_raids(shared);
         send_quests(shared, &mut unsent);
+        follower.look(&shared.lock());
         if changed {
             repaint();
         }
@@ -719,6 +806,13 @@ fn take_history(shared: &Shared, unsent: &mut Unsent) -> bool {
         }
         let changed = state.apply_events(mode, &events);
         any |= !changed.is_empty();
+        for event in &changed {
+            let name = data.game.quest(&event.id).map_or("?", |q| &q.name);
+            let (mode, state, id) = (mode.as_str(), event.state, &event.id);
+            diary::note(&format!(
+                "Journaux du jeu ({mode}) : {name} {state:?}, {id}"
+            ));
+        }
         state.announce(mode, &changed);
         let closed = changed.into_iter().filter(|e| e.state != QuestState::Taken);
         unsent.extend(closed.map(|e| (mode, (e.id, Some(e.state)))));
@@ -809,6 +903,7 @@ impl Session {
     }
 
     fn apply(&mut self, shared: &Shared, event: Event, side: Option<(Origin, Side)>, at: u64) {
+        diary::note(&format!("Journaux du jeu : {event:?}, camp {side:?}"));
         let mut state = shared.lock();
         match event {
             Event::Loading(loading) => {
@@ -894,6 +989,36 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+
+    #[test]
+    fn excerpts_name_nobody() {
+        let logs = tempfile::tempdir().unwrap();
+        let logs = logs.path().join("Logs");
+        let session = logs.join("log_2027.01.01_10-00-00_1.0.0.0.1");
+        fs::create_dir_all(&session).unwrap();
+        let (own, scav) = ("0123456789abcdef01234567", "0123456789abcdef01234568");
+        let text = format!(
+            "2027-01-01 10:00:00.000|1|Info|application|CompleteSelectedProfile ProfileId:{own} \
+             AccountId:1\n\
+             2027-01-01 10:00:01.000|1|Info|application|Autre chose {own}\n\
+             2027-01-01 10:00:02.000|1|Info|application|TRACE-NetworkGameCreate profileStatus: \
+             'Profileid: {scav}, Status: Busy, Ip: 1.2.3.4, Ip: 5.6.7.8, Location: bigmap, Sid: FR_9, \
+             shortId: AB'\n"
+        );
+        fs::write(session.join("a application_000.log"), text).unwrap();
+        let found = excerpts(&logs.to_string_lossy());
+        assert_eq!(found.len(), 1);
+        let text = &found[0].1;
+        assert_eq!(text.lines().count(), 2);
+        assert!(
+            text.contains("ProfileId:<personnage 1> AccountId:<retiré>\n"),
+            "{text}"
+        );
+        assert!(text.contains("'Profileid: <personnage 2>, Status") && text.contains("bigmap"));
+        for hidden in [own, scav, "1.2.3.4", "5.6.7.8", "FR_9"] {
+            assert!(!text.contains(hidden), "{hidden}");
+        }
+    }
 
     #[test]
     fn a_closed_game_ends_the_raid() {

@@ -164,41 +164,47 @@ fn find(title: &str) -> windows_sys::Win32::Foundation::HWND {
 #[cfg(not(windows))]
 pub fn activate(_: &str) {}
 
+/// Texte du registre de Windows, s'il existe et n'est pas vide.
+#[cfg(windows)]
+fn registry(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    key: &str,
+    value: &str,
+) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, value) = (wide(key), wide(value));
+    let mut buffer = [0u16; 1024];
+    let mut size = size_of_val(&buffer) as u32;
+    // SAFETY: les chaînes finissent par zéro et `size` est la taille du tampon.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    let end = buffer.iter().position(|c| *c == 0).unwrap_or(0);
+    (status == 0 && end > 0).then(|| String::from_utf16_lossy(&buffer[..end]))
+}
+
 /// Dossiers où le jeu peut être installé, d'après la liste des programmes de Windows.
 #[cfg(windows)]
 pub fn game_dirs() -> Vec<std::path::PathBuf> {
-    use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
-    };
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
-    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let value = wide("InstallLocation");
     let mut dirs = Vec::new();
     for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
         for software in ["SOFTWARE", "SOFTWARE\\WOW6432Node"] {
             // Lanceur de Battlestate, puis Steam.
             for game in ["EscapeFromTarkov", "Steam App 3932890"] {
-                let key = wide(&format!(
-                    "{software}\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{game}"
-                ));
-                let mut buffer = [0u16; 1024];
-                let mut size = size_of_val(&buffer) as u32;
-                // SAFETY: les chaînes finissent par zéro et `size` est la taille du tampon.
-                let status = unsafe {
-                    RegGetValueW(
-                        root,
-                        key.as_ptr(),
-                        value.as_ptr(),
-                        RRF_RT_REG_SZ,
-                        std::ptr::null_mut(),
-                        buffer.as_mut_ptr().cast(),
-                        &raw mut size,
-                    )
-                };
-                let end = buffer.iter().position(|c| *c == 0).unwrap_or(0);
-                if status == 0 && end > 0 {
-                    dirs.push(String::from_utf16_lossy(&buffer[..end]).into());
-                }
+                let key =
+                    format!("{software}\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{game}");
+                dirs.extend(registry(root, &key, "InstallLocation").map(Into::into));
             }
         }
     }
@@ -210,18 +216,17 @@ pub fn game_dirs() -> Vec<std::path::PathBuf> {
     Vec::new()
 }
 
-/// Dossier des captures du jeu, dans « Documents », même déplacé vers OneDrive.
+/// Dossier de l'utilisateur, même déplacé vers OneDrive.
 #[cfg(windows)]
-pub fn screenshots_dir() -> Option<std::path::PathBuf> {
+fn known_folder(id: &windows_sys::core::GUID) -> Option<std::path::PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
 
     let mut text: *mut u16 = std::ptr::null_mut();
     // SAFETY: `text` reçoit une chaîne terminée par zéro, à rendre avec `CoTaskMemFree` même en
     // cas d'échec.
-    let documents = unsafe {
-        let status =
-            SHGetKnownFolderPath(&FOLDERID_Documents, 0, std::ptr::null_mut(), &raw mut text);
+    let path = unsafe {
+        let status = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &raw mut text);
         let path = (status == 0 && !text.is_null()).then(|| {
             let length = (0..).take_while(|i| *text.add(*i) != 0).count();
             String::from_utf16_lossy(std::slice::from_raw_parts(text, length))
@@ -229,8 +234,56 @@ pub fn screenshots_dir() -> Option<std::path::PathBuf> {
         CoTaskMemFree(text.cast());
         path
     }?;
-    let documents = std::path::PathBuf::from(documents);
+    Some(path.into())
+}
+
+/// Dossier des captures du jeu, dans « Documents ».
+#[cfg(windows)]
+pub fn screenshots_dir() -> Option<std::path::PathBuf> {
+    let documents = known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Documents)?;
     Some(documents.join("Escape From Tarkov").join("Screenshots"))
+}
+
+#[cfg(windows)]
+pub fn desktop_dir() -> Option<std::path::PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop)
+}
+
+#[cfg(not(windows))]
+pub fn desktop_dir() -> Option<std::path::PathBuf> {
+    None
+}
+
+/// Montre ce fichier dans l'explorateur.
+#[cfg(windows)]
+pub fn reveal(path: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    // Les guillemets n'entourent que le chemin : l'explorateur n'accepte pas la forme habituelle.
+    let select = format!("/select,\"{}\"", path.display());
+    let _ = std::process::Command::new("explorer")
+        .raw_arg(select)
+        .spawn();
+}
+
+#[cfg(not(windows))]
+pub fn reveal(_: &std::path::Path) {}
+
+/// Version de Windows.
+#[cfg(windows)]
+pub fn system() -> String {
+    use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    let key = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    // « Windows 10 » même sous Windows 11 : c'est le numéro, 22000 ou plus, qui le dit.
+    ["ProductName", "DisplayVersion", "CurrentBuild"]
+        .iter()
+        .filter_map(|value| registry(HKEY_LOCAL_MACHINE, key, value))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(not(windows))]
+pub fn system() -> String {
+    std::env::consts::OS.to_owned()
 }
 
 #[cfg(not(windows))]

@@ -1,9 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod bundle;
 mod chain;
 mod compare;
 mod cultists;
 mod dashboard;
+mod diary;
 mod dossier;
 mod endings;
 mod engine;
@@ -81,6 +83,7 @@ fn main() -> eframe::Result {
     {
         return Ok(());
     }
+    diary::open(&dir);
     update::clean();
 
     let settings = Settings::load(&dir);
@@ -93,6 +96,14 @@ fn main() -> eframe::Result {
         "Tarkov Raidbook",
         options,
         Box::new(move |cc| {
+            if let Some(gl) = &cc.gl {
+                use eframe::glow::{self, HasContext};
+                // SAFETY: le contexte est actif pendant la création de l'application.
+                let names = unsafe {
+                    [glow::RENDERER, glow::VERSION].map(|name| gl.get_parameter_string(name))
+                };
+                diary::note(&format!("Carte graphique : {}", names.join(", ")));
+            }
             let (sender, receiver) = mpsc::channel();
             let (pvp, first) = store::load(&dir, GameMode::Regular);
             let (pve, second) = store::load(&dir, GameMode::Pve);
@@ -175,6 +186,7 @@ fn main() -> eframe::Result {
     );
     // Sans console, l'échec serait muet.
     if let Err(error) = &result {
+        diary::fail(&format!("interface : {error}"));
         let _ = std::fs::write(folder.join("error.txt"), format!("{error}\n"));
     }
     result
