@@ -9,10 +9,11 @@ use eframe::egui::{self, Frame, Margin, RichText};
 use tmo_core::{Dataset, GameMode, Lang, Objective, Profile, Quest, QuestState, Raid, Side, now};
 
 use crate::dashboard::line;
-use crate::dossier::{portrait, section};
+use crate::dossier::portrait;
+use crate::icons::Icon;
 use crate::overlay::wake;
 use crate::quest_card::{Card, Mark, paint_trader, quest_color, state_box};
-use crate::raid_sheet;
+use crate::raid_sheet::{self, section};
 use crate::settings::Pending;
 use crate::state::Shared;
 use crate::text::tr;
@@ -243,7 +244,7 @@ pub fn show(
             side_choice(ui, shared, &raid, area);
             let frame = Frame::new().inner_margin(Margin::symmetric(MARGIN, 14));
             frame.show(ui, |ui| {
-                raid_sheet::timeline(ui, lang, data, &raid);
+                raid_sheet::timeline(ui, shared, lang, data, tiles, &raid);
                 raid_sheet::missing(ui, lang, &raid);
                 let quests = !lines.is_empty() || !changes.is_empty();
                 let kills = raid.kills.as_ref().is_some_and(|k| !k.is_empty());
@@ -402,7 +403,7 @@ fn progress(
     let lang = card.settings.lang;
     let notices = shared.lock().open_notices();
     if !changes.is_empty() {
-        section(ui, tr(lang, "D'après le jeu", "From the game"));
+        section(ui, Icon::Raids, tr(lang, "D'après le jeu", "From the game"));
         for (quest, state) in changes {
             quest_card(ui, tiles, quest, Some(*state), lang, |_| {});
         }
@@ -426,16 +427,16 @@ fn progress(
         "Completed during the raid",
     );
     let left = tr(lang, "Restait à faire", "Was left to do");
-    for (group, title) in [
-        (Group::Waiting, waiting),
-        (Group::Gained, gained),
-        (Group::Left, left),
+    for (group, icon, title) in [
+        (Group::Waiting, Icon::Exit, waiting),
+        (Group::Gained, Icon::Done, gained),
+        (Group::Left, Icon::Clock, left),
     ] {
         let mine: Vec<_> = lines.iter().filter(|l| l.group == group).collect();
         if mine.is_empty() {
             continue;
         }
-        section(ui, title);
+        section(ui, icon, title);
         if group == Group::Left {
             let text = tr(
                 lang,

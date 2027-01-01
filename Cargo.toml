@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/vision", "crates/app"]
 
 [workspace.package]
-version = "0.71.0"
+version = "0.72.0"
 edition = "2024"
 license = "MIT"
 # Dépôt GitHub public dont les releases servent aux mises à jour (`update.rs`), sous la forme

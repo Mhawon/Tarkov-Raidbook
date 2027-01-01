@@ -1,5 +1,24 @@
 [
  {
+  "version": "0.72.0",
+  "fr": "Un résumé de partie plus parlant",
+  "en": "A raid summary that speaks for itself",
+  "points": [
+   {"kind": "new",
+    "fr": ["Qui a été éliminé, en icônes", "Sur la frise, chaque élimination montre sa cible : PMC, Scav, tireur d'élite, et le visage des boss, gardes et groupes connus."],
+    "en": ["Who was killed, as icons", "On the timeline, each kill shows its target: PMC, Scav, sniper, and the face of known bosses, guards and groups."]},
+   {"kind": "new",
+    "fr": ["Frise et tableau reliés", "Survoler une élimination la montre aux deux endroits. Un clic sur un boss ou un garde ouvre sa fiche."],
+    "en": ["Linked timeline and table", "Hovering a kill highlights it in both places. Clicking a boss or a guard opens its page."]},
+   {"kind": "better",
+    "fr": ["Des icônes là où elles aident", "Chiffres clés, tirs dans la tête, statistiques, quêtes du rapport et historique des parties."],
+    "en": ["Icons where they help", "Key figures, headshots, statistics, quests in the report and raid history."]},
+   {"kind": "better",
+    "fr": ["Retour à la liste des quêtes", "Sur la carte, un bouton « < » à gauche de la quête affichée remplace la croix."],
+    "en": ["Back to the quest list", "On the map, a \"<\" button to the left of the shown quest replaces the cross."]}
+  ]
+ },
+ {
   "version": "0.71.0",
   "fr": "Les nouveautés au lancement",
   "en": "What's new at launch",

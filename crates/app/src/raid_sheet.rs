@@ -7,12 +7,14 @@ use eframe::egui::{
 use tmo_core::{Dataset, End, Gang, Kill, Lang, Raid, Rank, Side, StatGroup};
 
 use crate::dashboard::line;
-use crate::dossier::{portrait, section};
+use crate::icons::Icon;
 use crate::overlay::wake;
 use crate::raids::{end_color, end_name, grouped, maps};
 use crate::state::Shared;
 use crate::text::tr;
-use crate::theme::{self, BLACK, BONE, BRIGHT, CYAN, EDGE, GOLD, GREEN, MUTED, RED, VIOLET};
+use crate::theme::{
+    self, BLACK, BONE, BRIGHT, CYAN, EDGE, GOLD, GREEN, GROUND, MUTED, RED, VIOLET,
+};
 use crate::tiles::{Image, Tiles};
 
 /// Photo de la carte, sur le wiki ; chargée à l'affichage, jamais embarquée.
@@ -114,30 +116,47 @@ fn fit(painter: &egui::Painter, at: Pos2, text: &str, size: f32, color: Color32,
     painter.galley(at, galley, color);
 }
 
-/// Un nombre et ce qu'il compte.
-pub type Number<'a> = (String, &'a str, Color32);
+/// Une icône, un nombre et ce qu'il compte.
+pub type Number<'a> = (Icon, String, &'a str, Color32);
+
+/// Titre d'une partie de la fiche.
+pub fn section(ui: &mut egui::Ui, icon: Icon, text: &str) {
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 9.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 20.0), Sense::hover());
+        icon.paint(ui.painter(), rect.center(), 16.0, GOLD, GROUND);
+        ui.label(theme::title(text, 17.0));
+    });
+    ui.add_space(2.0);
+}
 
 /// Grands nombres côte à côte, séparés par un filet.
 pub fn numbers(ui: &mut egui::Ui, all: &[Number]) {
     const HEIGHT: f32 = 50.0;
-    const GAP: f32 = 22.0;
+    const GAP: f32 = 20.0;
+    const ICON: f32 = 18.0;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(0.0, 8.0);
-        for (i, (value, name, color)) in all.iter().enumerate() {
+        for (i, (icon, value, name, color)) in all.iter().enumerate() {
             let painter = ui.painter();
             let small = egui::FontId::proportional(12.5);
             let value = painter.layout_no_wrap(value.clone(), theme::heavy(25.0), *color);
             let name = painter.layout_no_wrap((*name).to_owned(), small, MUTED);
-            let width = value.size().x.max(name.size().x) + 2.0 * GAP;
+            let width = (value.size().x + ICON + 8.0).max(name.size().x) + 2.0 * GAP;
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::hover());
             let painter = ui.painter();
-            // Le premier s'aligne sur le bord de la page.
-            let left = rect.left() + if i == 0 { 0.0 } else { GAP };
-            if i > 0 {
+            // Le premier de chaque ligne s'aligne sur le bord de la page.
+            let first = i == 0 || rect.left() < ui.max_rect().left() + 1.0;
+            let left = rect.left() + if first { 0.0 } else { GAP };
+            if !first {
                 let y = rect.shrink2(Vec2::new(0.0, 7.0)).y_range();
                 painter.vline(rect.left(), y, Stroke::new(1.0, EDGE));
             }
-            painter.galley(Pos2::new(left, rect.top()), value, *color);
+            let middle = Pos2::new(left + ICON / 2.0, rect.top() + value.size().y / 2.0);
+            icon.paint(painter, middle, ICON, GOLD, GROUND);
+            let at = Pos2::new(left + ICON + 8.0, rect.top());
+            painter.galley(at, value, *color);
             painter.galley(Pos2::new(left, rect.top() + 32.0), name, MUTED);
         }
     });
@@ -151,17 +170,25 @@ fn key_numbers(lang: Lang, raid: &Raid) -> Vec<Number<'static>> {
     };
     let mut all = Vec::new();
     if let Some(kills) = raid.kill_count() {
-        all.push((kills.to_string(), tr(lang, "Éliminations", "Kills")));
+        all.push((
+            Icon::Kills,
+            kills.to_string(),
+            tr(lang, "Éliminations", "Kills"),
+        ));
     }
     if let Some(heads) = raid.stat("Tirs dans la tête") {
-        all.push((heads.to_owned(), tr(lang, "Tirs dans la tête", "Headshots")));
+        all.push((
+            Icon::Skull,
+            heads.to_owned(),
+            tr(lang, "Tirs dans la tête", "Headshots"),
+        ));
     }
     let accuracy = raid.stat("Précision globale").map(str::parse::<f32>);
     if let Some(Ok(accuracy)) = accuracy {
         // Un point perdu à la lecture donnerait « 5200 % ».
         if accuracy <= 1.0 {
             let text = format!("{:.0}\u{a0}%", accuracy * 100.0);
-            all.push((text, tr(lang, "Précision", "Accuracy")));
+            all.push((Icon::Target, text, tr(lang, "Précision", "Accuracy")));
         }
     }
     if let Some(Ok(far)) = raid
@@ -169,17 +196,22 @@ fn key_numbers(lang: Lang, raid: &Raid) -> Vec<Number<'static>> {
         .map(str::parse::<f32>)
     {
         let name = tr(lang, "Tir le plus long", "Longest shot");
-        all.push((format!("{far:.0}\u{a0}m"), name));
+        all.push((Icon::Range, format!("{far:.0}\u{a0}m"), name));
     }
     if let Some(far) = raid.stat("Km parcourus") {
         let name = tr(lang, "Parcourus", "Traveled");
-        all.push((decimal(format!("{far}\u{a0}km")), name));
+        all.push((Icon::Steps, decimal(format!("{far}\u{a0}km")), name));
     }
     if let Some(exp) = raid.exp {
-        all.push((grouped(exp), tr(lang, "Expérience", "Experience")));
+        all.push((
+            Icon::Level,
+            grouped(exp),
+            tr(lang, "Expérience", "Experience"),
+        ));
     }
     let all = all.into_iter();
-    all.map(|(value, name)| (value, name, BRIGHT)).collect()
+    all.map(|(icon, value, name)| (icon, value, name, BRIGHT))
+        .collect()
 }
 
 /// Plaque de l'issue, éclairée comme dans le jeu. Renvoie la place prise.
@@ -272,17 +304,21 @@ pub fn hero(
     y += 62.0;
     let plate = plate(painter, Pos2::new(left, y), lang, raid.end);
     let at = plate.right_center() + Vec2::new(20.0, 0.0);
+    Icon::Clock.paint(painter, at + Vec2::new(8.0, 0.0), 17.0, BONE, BLACK);
+    let at = at + Vec2::new(25.0, 0.0);
     let font = theme::heavy(22.0);
     let time = clock(raid.seconds);
     let time = painter.text(at, Align2::LEFT_CENTER, time, font, BRIGHT);
-    let side = match raid.side {
-        Some(Side::Pmc) => "PMC",
-        Some(Side::Scav) => "Scav",
-        None => "",
-    };
     // Le rapport a un choix à la place, dans le coin.
-    if title.is_none() {
-        let at = Pos2::new(time.right() + 16.0, at.y);
+    if let Some(side) = raid.side.filter(|_| title.is_none()) {
+        let at = Pos2::new(time.right() + 20.0, at.y);
+        let middle = at + Vec2::new(7.0, 0.0);
+        Icon::of_side(side).paint(painter, middle, 15.0, BONE, BLACK);
+        let at = at + Vec2::new(21.0, 0.0);
+        let side = match side {
+            Side::Pmc => "PMC",
+            Side::Scav => "Scav",
+        };
         let font = egui::FontId::proportional(15.0);
         painter.text(at, Align2::LEFT_CENTER, side, font, BONE);
     }
@@ -330,6 +366,16 @@ impl Foe {
             (kill, Self { rank, gang })
         };
         kills.map(foe).collect()
+    }
+
+    fn icon(self, kill: &Kill) -> Icon {
+        // Un Scav ordinaire, mais armé d'un fusil à lunette : le jeu l'écrit.
+        let sniper = self.rank == Rank::Scav && kill.faction.to_lowercase().contains("sniper");
+        if sniper {
+            Icon::Sniper
+        } else {
+            Icon::of_rank(self.rank)
+        }
     }
 
     /// « Garde de Reshala », sinon ce que le jeu a écrit.
@@ -383,47 +429,208 @@ fn victim(lang: Lang, kill: &Kill) -> &str {
     }
 }
 
-/// Du début à la fin de la partie : un trait par élimination, à sa minute.
-pub fn timeline(ui: &mut egui::Ui, lang: Lang, data: &Dataset, raid: &Raid) {
-    let kills = Foe::all(data, raid).into_iter();
-    let placed = kills.filter_map(|(k, foe)| Some((k, seconds(&k.time)?, foe)));
-    let placed: Vec<_> = placed.filter(|(_, at, _)| *at <= raid.seconds).collect();
+/// Ligne survolée, dans la frise ou le tableau : l'autre la montre aussi.
+fn pointed(ui: &egui::Ui, place: &str, raid: &Raid) -> Option<usize> {
+    let id = egui::Id::unique(("raid-kill", place));
+    let (at, index) = ui.data(|d| d.get_temp::<(u64, usize)>(id))?;
+    (at == raid.at).then_some(index)
+}
+
+fn point(ui: &egui::Ui, place: &str, raid: &Raid, index: Option<usize>) {
+    let id = egui::Id::unique(("raid-kill", place));
+    let before = pointed(ui, place, raid);
+    if before == index {
+        return;
+    }
+    ui.data_mut(|d| match index {
+        Some(index) => {
+            d.insert_temp(id, (raid.at, index));
+        }
+        None => d.remove::<(u64, usize)>(id),
+    });
+    ui.ctx().request_repaint();
+}
+
+/// Visage du boss ou du groupe, sinon l'icône de sa sorte, dans une case à la couleur du rang.
+fn face(
+    painter: &egui::Painter,
+    rect: Rect,
+    data: &Dataset,
+    tiles: &mut Tiles,
+    kill: &Kill,
+    foe: Foe,
+) {
+    let color = rank_color(foe.rank);
+    let portrait = foe.gang.and_then(|g| g.portrait(&data.game.maps));
+    let image = portrait.map(|url| tiles.image(url));
+    let Some(Image::Ready(texture, _)) = image else {
+        foe.icon(kill).framed(painter, rect, color);
+        return;
+    };
+    painter.rect_filled(rect, 0.0, BLACK);
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    painter.image(texture, rect.shrink(1.0), uv, Color32::WHITE);
+    let edge = Stroke::new(1.5, color);
+    painter.rect_stroke(rect, 0.0, edge, StrokeKind::Inside);
+    // Un garde porte le visage de son boss : le bouclier les distingue.
+    if foe.rank == Rank::Guard {
+        let side = (rect.width() * 0.46).max(11.0);
+        let corner = Rect::from_min_size(rect.max - Vec2::splat(side), Vec2::splat(side));
+        painter.rect_filled(corner, 0.0, BLACK);
+        Icon::Guard.paint(painter, corner.center(), side * 0.8, color, BLACK);
+    }
+}
+
+/// Étage et milieu de chaque case (milieu voulu et largeur, de gauche à droite) pour qu'aucune n'en
+/// couvre une autre : au-dessus, puis décalée à droite au-delà de quatre étages. Un étage de plus
+/// seulement si elle dépassait `right`.
+fn floors(spots: &[(f32, f32)], right: f32) -> Vec<(usize, f32)> {
+    const GAP: f32 = 3.0;
+    const MOST: usize = 4;
+    let mut ends: Vec<f32> = Vec::new();
+    let place = |(middle, width): &(f32, f32)| {
+        let half = width / 2.0;
+        let free = ends.iter().position(|end| end + GAP <= middle - half);
+        let first = ends.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1));
+        let pushed = first.map(|(floor, end)| (floor, end + GAP + half));
+        let pushed = pushed.filter(|(_, x)| ends.len() >= MOST && x + half <= right);
+        let (floor, x) = match (free, pushed) {
+            (Some(floor), _) => (floor, *middle),
+            (None, Some(pushed)) => pushed,
+            (None, None) => {
+                ends.push(f32::MIN);
+                (ends.len() - 1, *middle)
+            }
+        };
+        ends[floor] = x + half;
+        (floor, x)
+    };
+    spots.iter().map(place).collect()
+}
+
+/// Du début à la fin de la partie : qui a été éliminé, à sa minute, puis l'issue. Un clic sur un boss,
+/// un garde ou un groupe ouvre sa fiche.
+pub fn timeline(
+    ui: &mut egui::Ui,
+    shared: &Shared,
+    lang: Lang,
+    data: &Dataset,
+    tiles: &mut Tiles,
+    raid: &Raid,
+) {
+    const FACE: f32 = 26.0;
+    const BOSS: f32 = 34.0;
+    const GAP: f32 = 4.0;
+    const BAR: f32 = 12.0;
+    const END: f32 = 26.0;
+    let kills = Foe::all(data, raid).into_iter().enumerate();
+    let placed = kills.filter_map(|(i, (k, foe))| Some((i, k, seconds(&k.time)?, foe)));
+    let mut placed: Vec<_> = placed.filter(|(_, _, at, _)| *at <= raid.seconds).collect();
     if placed.is_empty() || raid.seconds == 0 {
         return;
     }
-    let size = Vec2::new(ui.available_width(), 58.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    placed.sort_by_key(|(_, _, at, _)| *at);
+    let (left, width) = (ui.cursor().left(), ui.available_width());
+    // L'issue occupe le bout de la ligne.
+    let (from, to) = (left + 3.0, left + width - END - 9.0);
+    let x = |at: u64| egui::lerp(from..=to, at as f32 / raid.seconds as f32);
+    let side = |foe: &Foe| if foe.rank == Rank::Boss { BOSS } else { FACE };
+    let spots: Vec<_> = placed
+        .iter()
+        .map(|(_, _, at, foe)| {
+            let half = side(foe) / 2.0;
+            (x(*at).clamp(left + half, left + width - half), side(foe))
+        })
+        .collect();
+    let floors = floors(&spots, left + width);
+    // Un étage est aussi haut que sa plus grande case.
+    let count = floors.iter().map(|(floor, _)| floor + 1).max().unwrap_or(1);
+    let mut heights = vec![0.0_f32; count];
+    for ((floor, _), (_, side)) in floors.iter().zip(&spots) {
+        heights[*floor] = heights[*floor].max(side + GAP);
+    }
+    let above = heights.iter().sum::<f32>() + 10.0;
+    let size = Vec2::new(width, above + BAR + 46.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter();
     let bar = Rect::from_min_max(
-        Pos2::new(rect.left(), rect.top() + 14.0),
-        Pos2::new(rect.right(), rect.top() + 26.0),
+        Pos2::new(rect.left(), rect.top() + above),
+        Pos2::new(to + 3.0, rect.top() + above + BAR),
     );
-    let edge = Stroke::new(1.0, MUTED);
-    painter.rect(bar, 0.0, BLACK, edge, StrokeKind::Inside);
-    let x = |at: u64| {
-        let part = at as f32 / raid.seconds as f32;
-        egui::lerp(bar.left() + 3.0..=bar.right() - 3.0, part)
-    };
-    // Un repère toutes les cinq minutes, pour situer.
-    for minute in (5..raid.seconds / 60 + 1).step_by(5) {
-        let y = bar.bottom() - 5.0..=bar.bottom() - 1.0;
-        painter.vline(x(minute * 60), y, Stroke::new(1.0, EDGE));
-    }
+    let faces: Vec<_> = (spots.iter().zip(&floors))
+        .map(|((_, side), (floor, middle))| {
+            let bottom = bar.top() - 7.0 - heights[..*floor].iter().sum::<f32>();
+            let at = Pos2::new(*middle, bottom - side / 2.0);
+            Rect::from_center_size(at, Vec2::splat(*side))
+        })
+        .collect();
     let pointer = response.hover_pos();
     let near = pointer.and_then(|pointer| {
+        // La dernière dessinée est au-dessus.
+        let on = faces.iter().rposition(|face| face.contains(pointer));
         let far = |at: u64| (x(at) - pointer.x).abs();
-        let all = placed.iter().filter(|(_, at, _)| far(*at) < 8.0);
-        all.min_by(|a, b| far(a.1).total_cmp(&far(b.1)))
+        let marks = placed.iter().enumerate();
+        let marks =
+            marks.filter(|(_, (_, _, at, _))| far(*at) < 8.0 && pointer.y > bar.top() - 7.0);
+        let mark = marks.min_by(|a, b| far(a.1.2).total_cmp(&far(b.1.2)));
+        on.or(mark.map(|(i, _)| i))
     });
-    for (kill, at, foe) in &placed {
-        let lit = near.is_some_and(|(k, ..)| std::ptr::eq(*k, *kill));
-        let (width, up) = if lit { (5.0, 10.0) } else { (3.0, 6.0) };
-        let middle = Pos2::new(x(*at), bar.center().y - up / 2.0);
-        let mark = Rect::from_center_size(middle, Vec2::new(width, bar.height() + up));
-        painter.rect_filled(mark, 0.0, rank_color(foe.rank));
-    }
+    point(ui, "frise", raid, near.map(|i| placed[i].0));
+    let other = pointed(ui, "tableau", raid);
+    let lit = |i: usize| near == Some(i) || near.is_none() && other == Some(placed[i].0);
+
+    let edge = Stroke::new(1.0, MUTED);
+    painter.rect(bar, 0.0, BLACK, edge, StrokeKind::Inside);
+    // Un repère toutes les cinq minutes, avec son heure s'il y a la place.
     let small = || egui::FontId::proportional(12.5);
-    let under = bar.bottom() + 7.0;
+    let minutes = raid.seconds / 60;
+    let every = [5, 10, 15, 20].into_iter();
+    let every = every
+        .clone()
+        .find(|step| x(step * 60) - x(0) >= 44.0)
+        .unwrap_or(30);
+    for minute in (5..=minutes).step_by(5) {
+        let y = bar.bottom() - 5.0..=bar.bottom() - 1.0;
+        painter.vline(x(minute * 60), y, Stroke::new(1.0, EDGE));
+        let at = Pos2::new(x(minute * 60), bar.bottom() + 3.0);
+        if minute % every == 0 && at.x < rect.right() - 78.0 {
+            let font = egui::FontId::proportional(11.0);
+            painter.text(at, Align2::CENTER_TOP, clock(minute * 60), font, MUTED);
+        }
+    }
+    let at = Pos2::new(rect.right(), bar.center().y + END / 2.0 + 2.0);
+    painter.text(at, Align2::RIGHT_TOP, clock(raid.seconds), small(), BONE);
+    // Les fils d'abord : ils passent derrière les cases.
+    for (i, (_, _, at, foe)) in placed.iter().enumerate() {
+        let color = rank_color(foe.rank);
+        let thread = if lit(i) {
+            color
+        } else {
+            color.gamma_multiply(0.5)
+        };
+        let ends = [Pos2::new(x(*at), bar.top()), faces[i].center_bottom()];
+        painter.line_segment(ends, Stroke::new(1.0, thread));
+        let middle = Pos2::new(x(*at), bar.center().y);
+        let mark = Vec2::new(if lit(i) { 5.0 } else { 3.0 }, BAR);
+        painter.rect_filled(Rect::from_center_size(middle, mark), 0.0, color);
+    }
+    let shown = (0..placed.len()).filter(|i| !lit(*i));
+    for i in shown.chain((0..placed.len()).filter(|i| lit(*i))) {
+        let (_, kill, _, foe) = &placed[i];
+        let rect = if lit(i) {
+            faces[i].expand(3.0)
+        } else {
+            faces[i]
+        };
+        face(painter, rect, data, tiles, kill, *foe);
+    }
+    let place = Pos2::new(rect.right() - END / 2.0, bar.center().y);
+    let place = Rect::from_center_size(place, Vec2::splat(END));
+    let color = end_color(raid.end);
+    painter.rect_filled(place, 0.0, color);
+    Icon::of_end(raid.end).paint(painter, place.center(), 16.0, BLACK, color);
+
+    let under = bar.bottom() + 24.0;
     let mut left = rect.left();
     for rank in RANKS {
         let foes = placed.iter().map(|(.., foe)| *foe);
@@ -432,26 +639,46 @@ pub fn timeline(ui: &mut egui::Ui, lang: Lang, data: &Dataset, raid: &Raid) {
         if count == 0 {
             continue;
         }
-        let square = Rect::from_min_size(Pos2::new(left, under + 4.0), Vec2::splat(8.0));
-        painter.rect_filled(square, 0.0, rank_color(rank));
-        let at = Pos2::new(left + 14.0, under);
+        let middle = Pos2::new(left + 7.0, under + 8.0);
+        Icon::of_rank(rank).paint(painter, middle, 14.0, rank_color(rank), BLACK);
+        let at = Pos2::new(left + 20.0, under);
         let text = format!("{count} {}", rank_name(lang, rank, &foes));
         left = painter
-            .text(at, Align2::LEFT_TOP, text, small(), MUTED)
+            .text(at, Align2::LEFT_TOP, text, small(), BONE)
             .right()
             + 18.0;
     }
-    let at = Pos2::new(rect.right(), under);
-    painter.text(at, Align2::RIGHT_TOP, clock(raid.seconds), small(), MUTED);
-    if let Some((kill, at, foe)) = near {
-        response.on_hover_ui_at_pointer(|ui| {
+    if pointer.is_some_and(|pointer| place.contains(pointer)) {
+        let end = raid.end.map(|end| end_name(lang, end));
+        let end = end.unwrap_or(tr(lang, "Issue inconnue", "Unknown outcome"));
+        response.on_hover_text_at_pointer(format!("{end}, {}", clock(raid.seconds)));
+    } else if let Some((_, kill, at, foe)) = near.map(|i| &placed[i]) {
+        let sheet = foe.gang.filter(|g| !g.foes.is_empty());
+        let mut response = response.on_hover_ui_at_pointer(|ui| {
             ui.set_max_width(300.0);
             ui.label(theme::title(victim(lang, kill), 15.0));
             let about = [clock(*at), foe.title(lang, kill), kill.how.clone()];
             let about: Vec<_> = about.into_iter().filter(|t| !t.is_empty()).collect();
             ui.label(RichText::new(about.join(", ")).color(MUTED));
         });
+        if let Some(gang) = sheet {
+            response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.clicked() {
+                shared.lock().open_foe(gang.foes);
+                wake(ui.ctx());
+            }
+        }
     }
+}
+
+/// Ce que le jeu dit de l'élimination, sans « Tir dans la tête (…) » : l'icône le dit. Vrai pour un
+/// tir à la tête.
+fn means(how: &str) -> (bool, &str) {
+    let (verb, rest) = how.split_once('(').unwrap_or((how, ""));
+    let verb = verb.to_lowercase();
+    let head = ["tête", "tete", "head"].iter().any(|w| verb.contains(w));
+    let rest = rest.trim().trim_end_matches(')').trim();
+    (head, if rest.is_empty() { how } else { rest })
 }
 
 /// Tableau des éliminations, comme celui du jeu. Un clic sur un boss, un garde ou un groupe ouvre sa
@@ -468,7 +695,7 @@ pub fn kills(
     let Some(kills) = raid.kills.as_ref().filter(|k| !k.is_empty()) else {
         return;
     };
-    section(ui, tr(lang, "Éliminations", "Kills"));
+    section(ui, Icon::Kills, tr(lang, "Éliminations", "Kills"));
     let count = raid.kill_count().unwrap_or(0);
     if count > kills.len() {
         let read = kills.len();
@@ -484,6 +711,8 @@ pub fn kills(
     }
     ui.add_space(4.0);
     ui.spacing_mut().item_spacing.y = 0.0;
+    let other = pointed(ui, "frise", raid);
+    let mut under = None;
     for (i, (kill, foe)) in Foe::all(data, raid).into_iter().enumerate() {
         let size = Vec2::new(ui.available_width(), ROW);
         let sheet = foe.gang.filter(|g| !g.foes.is_empty());
@@ -494,7 +723,10 @@ pub fn kills(
         };
         let (rect, response) = ui.allocate_exact_size(size, sense);
         let painter = ui.painter();
-        stripe(painter, rect, i, response.hovered());
+        if response.hovered() {
+            under = Some(i);
+        }
+        stripe(painter, rect, i, response.hovered() || other == Some(i));
         let ink_of_rank = rank_color(foe.rank);
         let bar = Rect::from_min_size(rect.min, Vec2::new(3.0, ROW));
         painter.rect_filled(bar, 0.0, ink_of_rank);
@@ -516,18 +748,11 @@ pub fn kills(
         let text = victim(lang, kill);
         line(painter, Pos2::new(left, top), text, 14.0, color, name - 8.0);
         let mut at = Pos2::new(left + name, top + 0.5);
-        if let Some(url) = foe.gang.and_then(|g| g.portrait(&data.game.maps)) {
-            const FACE: f32 = 24.0;
-            let place = Pos2::new(at.x + FACE / 2.0, y);
-            let place = Rect::from_center_size(place, Vec2::splat(FACE));
-            portrait(painter, place, |painter, rect| {
-                if let Image::Ready(texture, _) = tiles.image(url) {
-                    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                    painter.image(texture, rect, uv, Color32::WHITE);
-                }
-            });
-            at.x += FACE + 7.0;
-        }
+        const FACE: f32 = 24.0;
+        let place = Pos2::new(at.x + FACE / 2.0, y);
+        let place = Rect::from_center_size(place, Vec2::splat(FACE));
+        face(painter, place, data, tiles, kill, foe);
+        at.x += FACE + 8.0;
         let width = left + name + faction - 6.0 - at.x;
         let title = foe.title(lang, kill);
         line(painter, at, &title, 13.0, ink_of_rank, width);
@@ -537,7 +762,8 @@ pub fn kills(
         } else {
             ""
         };
-        let how = [kill.how.as_str(), place];
+        let (head, means) = means(&kill.how);
+        let how = [means, place];
         let how: Vec<_> = how.into_iter().filter(|t| !t.is_empty()).collect();
         let (how, ink) = if how.is_empty() {
             let hidden = tr(
@@ -549,22 +775,34 @@ pub fn kills(
         } else {
             (how.join(", "), BONE)
         };
-        let at = Pos2::new(left + name + faction, top + 0.5);
-        line(painter, at, &how, 13.0, ink, room - name - faction);
-        if let Some(gang) = sheet {
-            let hint = tr(lang, "Ouvrir la fiche", "Open the sheet");
-            let hint = if title.is_empty() || gang.rank == Rank::Boss {
-                hint.to_owned()
-            } else {
-                format!("{title}\n{hint}")
-            };
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.on_hover_text(hint).clicked() {
-                shared.lock().open_foe(gang.foes);
-                wake(ui.ctx());
-            }
+        // Le texte reste aligné d'une ligne à l'autre.
+        const HEAD: f32 = 20.0;
+        let at = Pos2::new(left + name + faction, y);
+        if head {
+            let middle = at + Vec2::new(HEAD / 2.0 - 3.0, 0.0);
+            Icon::Skull.paint(painter, middle, 14.0, GOLD, BLACK);
+        }
+        let at = Pos2::new(at.x + HEAD, top + 0.5);
+        line(painter, at, &how, 13.0, ink, room - name - faction - HEAD);
+        let whole = [title.as_str(), kill.how.as_str()];
+        let mut hint: Vec<_> = whole.into_iter().filter(|t| !t.is_empty()).collect();
+        if sheet.is_some() {
+            hint.push(tr(lang, "Ouvrir la fiche", "Open the sheet"));
+        }
+        if hint.is_empty() {
+            continue;
+        }
+        let response = response.on_hover_text(hint.join("\n"));
+        if let Some(gang) = sheet
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+        {
+            shared.lock().open_foe(gang.foes);
+            wake(ui.ctx());
         }
     }
+    point(ui, "tableau", raid, under);
 }
 
 /// Une ligne sur deux plus claire, pour suivre du regard.
@@ -588,7 +826,7 @@ pub fn stats(ui: &mut egui::Ui, lang: Lang, raid: &Raid) {
     if raid.stats.is_empty() {
         return;
     }
-    section(ui, tr(lang, "Statistiques", "Statistics"));
+    section(ui, Icon::Stats, tr(lang, "Statistiques", "Statistics"));
     ui.add_space(4.0);
     let width = ui.available_width();
     let most = raid.stats.len().min(3);
@@ -625,8 +863,18 @@ fn band(ui: &mut egui::Ui, name: &str) {
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, theme::CHOSEN);
     theme::fold(painter, rect, 7.0);
-    let at = rect.min + Vec2::new(10.0, 6.0);
-    line(painter, at, name, 14.5, BRIGHT, rect.width() - 24.0);
+    // Titres du jeu, en français et en anglais.
+    let icon = match name {
+        "Combat" => Icon::Kills,
+        "Fouille" | "Looting" => Icon::Loot,
+        "Santé et condition physique" | "Health and physical condition" => Icon::Health,
+        "Réputation" | "Standing" => Icon::Group,
+        _ => Icon::Stats,
+    };
+    let middle = rect.left_center() + Vec2::new(17.0, 0.0);
+    icon.paint(painter, middle, 14.0, GOLD, theme::CHOSEN);
+    let at = rect.min + Vec2::new(32.0, 6.0);
+    line(painter, at, name, 14.5, BRIGHT, rect.width() - 46.0);
 }
 
 fn stat(ui: &mut egui::Ui, i: usize, name: &str, value: &str) {
@@ -670,6 +918,30 @@ mod tests {
         assert_eq!(seconds("00:0?:09"), None);
         assert_eq!(clock(189), "3:09");
         assert_eq!(clock(3725), "1:02:05");
+    }
+
+    #[test]
+    fn close_kills_are_stacked() {
+        // Deux d'affilée, une plus loin, puis trois au même moment.
+        let spots = [10.0, 20.0, 60.0, 200.0, 201.0, 202.0].map(|x| (x, 26.0));
+        let only = |right| floors(&spots, right).into_iter().map(|(floor, _)| floor);
+        assert_eq!(only(900.0).collect::<Vec<_>>(), [0, 1, 0, 0, 1, 2]);
+        // Cinq au même moment : la dernière glisse à droite, ou monte s'il n'y a plus de place.
+        let spots = [(100.0, 26.0); 5];
+        assert_eq!(floors(&spots, 900.0)[4], (0, 129.0));
+        assert_eq!(floors(&spots, 120.0)[4], (4, 100.0));
+        assert!(floors(&[], 900.0).is_empty());
+    }
+
+    #[test]
+    fn means_of_a_kill() {
+        let head = "Tir dans la tête (AK-12, 26m)";
+        assert_eq!(means(head), (true, "AK-12, 26m"));
+        assert_eq!(means("Headshot (AK-12, 26m)"), (true, "AK-12, 26m"));
+        let body = "Tué (AK-12, tête, 9.2m)";
+        assert_eq!(means(body), (false, "AK-12, tête, 9.2m"));
+        assert_eq!(means("Tué"), (false, "Tué"));
+        assert_eq!(means(""), (false, ""));
     }
 
     #[test]

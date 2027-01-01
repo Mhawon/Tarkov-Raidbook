@@ -281,6 +281,23 @@ pub fn cross(ui: &mut egui::Ui) -> Response {
     hand(response)
 }
 
+/// « < », à gauche d'un titre : revenir à ce qui était affiché avant.
+pub fn back(ui: &mut egui::Ui) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+    let (fill, color) = if response.hovered() {
+        (CHOSEN, BRIGHT)
+    } else {
+        (BLACK, BONE)
+    };
+    let edge = Stroke::new(1.0, EDGE);
+    ui.painter().rect(rect, 0.0, fill, edge, StrokeKind::Inside);
+    let points = [(2.5, -5.0), (-2.5, 0.0), (2.5, 5.0)];
+    let points = points.map(|(x, y)| rect.center() + Vec2::new(x, y));
+    let line = Shape::line(points.to_vec(), Stroke::new(1.8, color));
+    ui.painter().add(line);
+    hand(response)
+}
+
 /// Image dans un disque bordé, avec un fond si elle n'est pas encore là.
 pub fn disc(
     painter: &egui::Painter,

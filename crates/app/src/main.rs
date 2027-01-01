@@ -16,6 +16,7 @@ mod goals;
 mod hideout;
 mod hideout_scan;
 mod hotkey;
+mod icons;
 mod items;
 mod journal;
 mod market;

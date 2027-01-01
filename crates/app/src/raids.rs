@@ -6,6 +6,7 @@ use eframe::egui::{
 use tmo_core::{Dataset, End, GameMode, Lang, Raid, Side, now};
 
 use crate::dashboard::line;
+use crate::icons::Icon;
 use crate::overlay::wake;
 use crate::raid_sheet;
 use crate::state::Shared;
@@ -113,6 +114,7 @@ pub fn history(
     let kills: Vec<_> = raids.iter().filter_map(|r| r.kill_count()).collect();
     let survival;
     let mut all = vec![(
+        Icon::Raids,
         raids.len().to_string(),
         tr(lang, "Parties", "Raids"),
         BRIGHT,
@@ -125,10 +127,11 @@ pub fn history(
             Lang::En => format!("Survival (of {known})"),
         };
         survival = name;
-        all.push((format!("{rate}\u{a0}%"), &survival, GREEN));
+        all.push((Icon::Exit, format!("{rate}\u{a0}%"), &survival, GREEN));
     }
     if let Some(mean) = seconds.checked_div(raids.len() as u64) {
         all.push((
+            Icon::Clock,
             length(mean),
             tr(lang, "Durée moyenne", "Average time"),
             BRIGHT,
@@ -142,7 +145,7 @@ pub fn history(
             Lang::En => mean,
         };
         let name = tr(lang, "Éliminations/partie", "Kills per raid");
-        all.push((mean, name, BRIGHT));
+        all.push((Icon::Kills, mean, name, BRIGHT));
     }
     ui.add_space(6.0);
     raid_sheet::numbers(ui, &all);
@@ -198,7 +201,7 @@ pub fn history(
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
-                    raid_sheet::timeline(ui, lang, data, raid);
+                    raid_sheet::timeline(ui, shared, lang, data, tiles, raid);
                     raid_sheet::missing(ui, lang, raid);
                     ui.add_space(4.0);
                     edited = edited.take().or(edit(ui, lang, raid));
@@ -280,30 +283,44 @@ fn row(
     let font = FontId::proportional(13.5);
     let at = Pos2::new(right, middle - 9.0);
     let shown = painter.text(at, Align2::RIGHT_CENTER, end, font, end_color(raid.end));
+    let icon = Pos2::new(shown.left() - 13.0, middle - 9.0);
+    Icon::of_end(raid.end).paint(painter, icon, 13.0, end_color(raid.end), fill);
     let small = FontId::proportional(12.5);
     let at = Pos2::new(right, middle + 9.0);
     let when = ago(lang, raid.at + raid.seconds * 1000);
     let under = painter.text(at, Align2::RIGHT_CENTER, when, small, MUTED);
     let left = rect.left() + PHOTO - 14.0;
-    let room = shown.left().min(under.left()) - left - 12.0;
+    let room = (shown.left() - 20.0).min(under.left()) - left - 12.0;
     let at = Pos2::new(left, rect.top() + 7.0);
     line(painter, at, &maps(data, raid), 15.5, BONE, room);
     let mut about = Vec::new();
     match raid.side {
-        Some(Side::Pmc) => about.push("PMC".to_owned()),
-        Some(Side::Scav) => about.push("Scav".to_owned()),
+        Some(Side::Pmc) => about.push((Icon::Pmc, "PMC".to_owned())),
+        Some(Side::Scav) => about.push((Icon::Scav, "Scav".to_owned())),
         None => {}
     }
-    about.push(length(raid.seconds));
+    about.push((Icon::Clock, length(raid.seconds)));
     if let Some(kills) = raid.kill_count() {
-        about.push(match (kills, lang) {
+        let text = match (kills, lang) {
             (0, Lang::Fr) => "aucune élimination".to_owned(),
             (1, Lang::Fr) => "1 élimination".to_owned(),
             (n, Lang::Fr) => format!("{n} éliminations"),
             (1, Lang::En) => "1 kill".to_owned(),
             (n, Lang::En) => format!("{n} kills"),
-        });
+        };
+        about.push((Icon::Kills, text));
     }
-    let at = Pos2::new(left, rect.top() + 29.0);
-    line(painter, at, &about.join(", "), 12.5, MUTED, room);
+    let (mut x, y) = (left, rect.top() + 29.0);
+    for (icon, text) in about {
+        icon.paint(painter, Pos2::new(x + 6.0, y + 8.0), 12.0, MUTED, fill);
+        let font = FontId::proportional(12.5);
+        let galley = painter.layout_no_wrap(text, font, MUTED);
+        let width = galley.size().x;
+        // Coupé, un nombre tromperait.
+        if x + 17.0 + width > left + room {
+            break;
+        }
+        painter.galley(Pos2::new(x + 17.0, y), galley, MUTED);
+        x += 17.0 + width + 14.0;
+    }
 }

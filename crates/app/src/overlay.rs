@@ -31,7 +31,7 @@ use crate::state::{ExitScan, Exits, Focus, Load, Page, Pin, Shared, Wiki, caches
 use crate::text::{floor_name, kind_name, kind_short, loot_name, tr};
 use crate::theme;
 use crate::tiles::{Image, Tiles, decode, sheets};
-use crate::widgets::{cell, choice, cross, disc, look, paint_padlock, slider, tag};
+use crate::widgets::{back, cell, choice, cross, disc, look, paint_padlock, slider, tag};
 
 pub const TITLE: &str = "Tarkov Raidbook - Carte";
 
@@ -2179,14 +2179,13 @@ impl MapFrame<'_> {
             Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(276.0);
                 ui.horizontal(|ui| {
+                    let hint = tr(lang, "Revenir à la liste", "Back to the list");
+                    if back(ui).on_hover_text(hint).clicked() {
+                        map.selected = None;
+                    }
                     trader_icon(ui, &mut map.tiles, &view.quest.trader);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close = cross(ui);
-                        let hint = tr(lang, "Revenir à la liste", "Back to the list");
                         self.card().focus_button(ui, view.quest);
-                        if close.on_hover_text(hint).clicked() {
-                            map.selected = None;
-                        }
                         let title = RichText::new(&view.quest.name).strong();
                         let title = title.color(quest_color(&view.quest.id));
                         let left = Layout::left_to_right(Align::Center);
