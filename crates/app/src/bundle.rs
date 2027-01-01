@@ -252,10 +252,11 @@ fn head(state: &State, screen: &str) -> String {
         settings.read_hideout,
         settings.track,
         settings.prices,
-        if settings.game_dir.is_empty() {
-            "trouvé par l'outil"
-        } else {
-            &settings.game_dir
+        match (settings.game_dir.is_empty(), state.journal) {
+            (false, _) => settings.game_dir.as_str(),
+            (true, Some(true)) => "trouvé par l'outil",
+            (true, Some(false)) => "introuvable, à indiquer dans les réglages",
+            (true, None) => "pas encore cherché",
         },
         settings.hotkey_toggle,
         settings.hotkey_lock,

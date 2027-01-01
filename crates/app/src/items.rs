@@ -394,14 +394,16 @@ impl Dashboard {
         }
         about.retain(|text| !text.is_empty());
         let under = icon.left_bottom() + Vec2::new(icon.width() + 10.0, -17.0);
+        // Prix tiré d'une ou deux offres : en gris, il ne vaut pas les autres.
+        let color = item.few_offers().map_or(BONE, |_| MUTED);
         // Sur la seconde ligne, pour laisser sa place au nom.
         let price = worth(item).map_or(0.0, |price| {
             let text = format!("{} ₽", grouped(price));
             let painter = ui.painter();
-            let text = painter.layout_no_wrap(text, egui::FontId::proportional(12.5), BONE);
+            let text = painter.layout_no_wrap(text, egui::FontId::proportional(12.5), color);
             let taken = text.size().x;
             let at = egui::Pos2::new(rect.right() - 12.0 - taken, under.y);
-            painter.galley(at, text, BONE);
+            painter.galley(at, text, color);
             taken + 10.0
         });
         line(
@@ -1116,7 +1118,20 @@ fn main_prices(ui: &mut egui::Ui, view: &View, catalog: &Catalog, item: &Item) {
     }
     let lang = view.settings.lang;
     match item.flea.filter(|_| !item.no_flea) {
-        Some(price) => price_line(ui, price, tr(lang, "au marché", "on the flea market")),
+        Some(price) => {
+            price_line(ui, price, tr(lang, "au marché", "on the flea market"));
+            let few = match item.few_offers() {
+                None => None,
+                Some(0) => Some(tr(lang, "aucune offre en ce moment", "no offer right now")),
+                Some(1) => Some(tr(lang, "une seule offre", "a single offer")),
+                Some(_) => Some(tr(lang, "deux offres seulement", "only two offers")),
+            };
+            if let Some(few) = few {
+                let unsure = tr(lang, "Prix peu sûr", "Unreliable price");
+                let text = format!("{unsure} : {few}");
+                ui.label(RichText::new(text).size(13.0).color(GOLD));
+            }
+        }
         None => {
             let text = if item.no_flea {
                 tr(lang, "Interdit au marché", "Banned from the flea market")

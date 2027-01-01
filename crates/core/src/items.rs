@@ -77,6 +77,8 @@ pub struct Item {
     pub uses: Option<u32>,
     /// Prix moyen au marché sur 24 heures.
     pub flea: Option<u64>,
+    /// Offres au dernier relevé du marché.
+    pub offers: Option<u32>,
     /// Interdit au marché.
     pub no_flea: bool,
     /// Niveau demandé pour l'acheter au marché.
@@ -281,6 +283,15 @@ pub fn load_catalog(
         resource.keep(store);
     }
     Ok(catalog)
+}
+
+impl Item {
+    /// Nombre d'offres, si elles sont trop peu pour que le prix du marché soit sûr : une seule
+    /// peut demander quarante fois la valeur de l'objet.
+    pub fn few_offers(&self) -> Option<u32> {
+        self.offers
+            .filter(|n| *n < 3 && self.flea.is_some() && !self.no_flea)
+    }
 }
 
 impl Catalog {
@@ -662,6 +673,7 @@ fn item(v: &Value, texts: &Texts, quest: bool, materials: &Value) -> Option<Item
             .map(|n| n as u32)
             .filter(|n| *n > 0),
         flea: v["avg24hPrice"].as_u64().filter(|p| *p > 0),
+        offers: v["lastOfferCount"].as_u64().map(|n| n as u32),
         no_flea: is("noFlea"),
         flea_level: number(&v["minLevelForFlea"], 0),
         base: v["basePrice"].as_u64().unwrap_or(0),
@@ -793,6 +805,19 @@ mod tests {
         assert_eq!(catalog.barters[0].gives.id, "k");
         assert_eq!(catalog.rewards("c"), ["q"]);
         assert!(catalog.doors("o").is_empty());
+    }
+
+    #[test]
+    fn a_price_from_few_offers_is_unsure() {
+        let mut item = catalog().item("k").unwrap().clone();
+        // Nombre d'offres inconnu : rien à en dire.
+        assert_eq!(item.few_offers(), None);
+        item.offers = Some(1);
+        assert_eq!(item.few_offers(), Some(1));
+        item.offers = Some(3);
+        assert_eq!(item.few_offers(), None);
+        (item.offers, item.no_flea) = (Some(1), true);
+        assert_eq!(item.few_offers(), None);
     }
 
     #[test]

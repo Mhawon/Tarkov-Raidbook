@@ -1416,10 +1416,22 @@ pub fn need_icon(
     let edge = Stroke::new(1.0, color);
     let inside = egui::StrokeKind::Inside;
     painter.rect(rect, 0.0, theme::BLACK, edge, inside);
-    let icon = need.ids.first().and_then(|id| tiles.icon(id));
-    if let Some(texture) = icon {
-        let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        painter.image(texture, rect.shrink(2.0), uv, Color32::WHITE);
+    match need.ids.first().map(|id| tiles.icon_state(id)) {
+        Some(Image::Ready(texture, _)) => {
+            let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            painter.image(texture, rect.shrink(2.0), uv, Color32::WHITE);
+        }
+        Some(Image::Missing) => {
+            let font = FontId::proportional(rect.height() * 0.5);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "?",
+                font,
+                theme::MUTED,
+            );
+        }
+        Some(Image::Loading) | None => {}
     }
     if count > 1 {
         let at = rect.right_bottom() - Vec2::new(3.0, 1.0);

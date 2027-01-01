@@ -446,16 +446,9 @@ impl Dashboard {
         let mut found: Vec<_> = mine
             .into_iter()
             .filter(|(quest, status)| {
-                let named = || {
-                    quest.name.to_lowercase().contains(&words)
-                        || quest
-                            .objectives
-                            .iter()
-                            .any(|o| o.text.to_lowercase().contains(&words))
-                };
                 list.holds(*status)
                     && self.goal.is_none_or(|goal| goal.holds(quest))
-                    && (words.is_empty() || named())
+                    && (words.is_empty() || mentions(quest, &words))
             })
             .collect();
         let rank = |status| match status {
@@ -486,6 +479,19 @@ impl Dashboard {
                 tr(lang, "Aucune quête.", "No quest.")
             };
             ui.label(RichText::new(text).color(GREY));
+            // Marchand, carte, état ou type choisi : la quête cherchée est peut-être ailleurs.
+            let elsewhere = match words.is_empty() {
+                true => 0,
+                false => all.iter().filter(|(q, _)| mentions(q, &words)).count(),
+            };
+            if elsewhere > 0 {
+                let text = tr(lang, "Chercher dans toutes les quêtes", "Search all quests");
+                if ui.button(format!("{text} ({elsewhere})")).clicked() {
+                    self.pick = Pick::All;
+                    self.list = Some(List::All);
+                    self.goal = None;
+                }
+            }
         }
         ui.spacing_mut().item_spacing.y = 2.0;
         egui::ScrollArea::vertical().auto_shrink(false).show_rows(
@@ -923,4 +929,10 @@ pub fn lines(
     let place = egui::Rect::from_min_size(at, galley.size());
     painter.galley(at, galley, color);
     place
+}
+
+/// Mots cherchés, en minuscules, dans le nom d'une quête ou dans ses étapes.
+fn mentions(quest: &Quest, words: &str) -> bool {
+    let holds = |text: &str| text.to_lowercase().contains(words);
+    holds(&quest.name) || quest.objectives.iter().any(|o| holds(&o.text))
 }
